@@ -8,8 +8,8 @@ spawn a process.
 
 Ranking tiers, in order (duplicates removed, first tier wins):
 
-1. ``symbol``  exact, ``Class.<query>`` suffix, or prefix symbol matches
-   (one batched JOIN query),
+1. ``symbol``  exact, ``Class.<query>`` method-name, or prefix symbol
+   matches (indexed lookups on ``symbol_lower`` / ``symbol_tail``),
 2. ``content`` BM25-ranked FTS5 matches on chunk content,
 3. ``trigram`` substring matches from the trigram table, used when tiers 1-2
    found nothing, or to fill up a filtered search,
@@ -305,20 +305,41 @@ def _row_to_hit(row: tuple, match: str, score: float | None = None) -> dict:
     }
 
 
+# Upper bound for an index range scan over every string that starts with a
+# prefix: U+10FFFF sorts after every other code point in SQLite's BINARY
+# (UTF-8 byte order) collation.
+_PREFIX_END = "\U0010ffff"
+
+
 def _symbol_hits(conn, params: SearchParams, term: str) -> list[dict]:
+    """Exact, method-name and prefix symbol matches, in that order.
+
+    Each step is one indexed lookup on ``chunks.symbol_lower`` or
+    ``chunks.symbol_tail`` (equality or a ``>= / <`` range), so the cost
+    grows with the number of matching chunks, not the size of the index.
+    """
     fsql, fargs = _filters(params, "c.repo", "c.path")
-    esc = _like_escape(term)
-    suffix, prefix = "%." + esc, esc + "%"
-    sql = (
-        "SELECT %s, CASE WHEN lower(c.symbol) = ? THEN 0 "
-        "WHEN lower(c.symbol) LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END AS tier "
-        "FROM chunks AS c JOIN fts AS f ON f.rowid = c.id "
-        "WHERE c.symbol <> '' AND (lower(c.symbol) = ? "
-        "OR lower(c.symbol) LIKE ? ESCAPE '\\' OR lower(c.symbol) LIKE ? ESCAPE '\\')%s "
-        "ORDER BY tier, length(c.symbol), c.repo, c.path, c.start_line LIMIT ?"
+    base = (
+        "SELECT %s FROM chunks AS c JOIN fts AS f ON f.rowid = c.id WHERE %%s%s "
+        "ORDER BY length(c.symbol), c.repo, c.path, c.start_line LIMIT ?"
     ) % (_CHUNK_COLS, fsql)
-    rows = conn.execute(sql, [term, suffix, term, suffix, prefix, *fargs, params.limit]).fetchall()
-    return [_row_to_hit(r, "symbol") for r in rows]
+    steps = [("c.symbol_lower = ?", [term])]
+    if "." not in term:
+        steps.append(("c.symbol_tail = ?", [term]))
+    steps.append(
+        ("c.symbol_lower >= ? AND c.symbol_lower < ?",
+         [term, term + _PREFIX_END])
+    )
+    hits: list[dict] = []
+    seen: set[int] = set()
+    for where, args in steps:
+        for row in conn.execute(base % where, [*args, *fargs, params.limit]):
+            if row[0] not in seen:
+                seen.add(row[0])
+                hits.append(_row_to_hit(row, "symbol"))
+        if len(hits) >= params.limit:
+            break
+    return hits[: params.limit]
 
 
 def _content_hits(conn, params: SearchParams, limit: int) -> list[dict]:

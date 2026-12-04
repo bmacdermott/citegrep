@@ -295,5 +295,81 @@ class ValidationTest(unittest.TestCase):
                     self.assertIsNone(bad.search(fh.read()), name)
 
 
+class IndexedSymbolLookupTest(TempDirTestCase):
+    """Symbol lookups are index lookups, not chunk-table scans, and keep
+    the exact -> method-name -> prefix order."""
+
+    SRC = (
+        "class URL:\n"
+        "    def copy_with(self):\n"
+        "        pass\n\n"
+        "class Client:\n"
+        "    def copy_with(self):\n"
+        "        pass\n\n"
+        "def copy_with_defaults():\n"
+        "    pass\n\n"
+        "def copy_withdrawn():\n"
+        "    pass\n\n"
+        "def under_score_name():\n"
+        "    pass\n\n"
+        "def underXscoreYname():\n"
+        "    pass\n\n"
+        "def Ünïcode_Thing():\n"
+        "    pass\n"
+    )
+
+    def setUp(self):
+        super().setUp()
+        repo = self.path("repo")
+        write(repo, "pkg/mod.py", self.SRC)
+        self.db = self.path("index.db")
+        code, summary = build(repo, self.db)
+        self.assertEqual(code, 0, summary)
+
+    def test_symbol_keys(self):
+        from citegrep.indexer import symbol_keys
+
+        self.assertEqual(symbol_keys("URL.copy_with"), ("url.copy_with", "copy_with"))
+        self.assertEqual(symbol_keys("HTTPTransport"), ("httptransport", ""))
+        self.assertEqual(symbol_keys(""), ("", ""))
+
+    def test_order_exact_then_method_then_prefix(self):
+        syms = [h["symbol"] for h in results(self.db, query="copy_with")]
+        self.assertEqual(set(syms[:2]), {"URL.copy_with", "Client.copy_with"})
+        self.assertEqual(set(syms[2:4]), {"copy_with_defaults", "copy_withdrawn"})
+        top = results(self.db, query="URL.copy_with")[0]
+        self.assertEqual((top["symbol"], top["match"]), ("URL.copy_with", "symbol"))
+
+    def test_prefix_is_literal_and_case_insensitive(self):
+        # "_" is not a wildcard: under_score must not match underXscore.
+        syms = {h["symbol"] for h in results(self.db, query="under_score") if h["match"] == "symbol"}
+        self.assertEqual(syms, {"under_score_name"})
+        self.assertEqual(results(self.db, query="URL.COPY_WITH")[0]["symbol"], "URL.copy_with")
+        self.assertEqual(results(self.db, query="ünïcode_thing")[0]["symbol"], "Ünïcode_Thing")
+
+    def test_query_plans_use_indexes(self):
+        from citegrep.search import _PREFIX_END
+
+        conn = open_readonly(self.db)
+        try:
+            for where, args in (
+                ("c.symbol_lower = ?", ["x"]),
+                ("c.symbol_tail = ?", ["x"]),
+                ("c.symbol_lower >= ? AND c.symbol_lower < ?", ["x", "x" + _PREFIX_END]),
+            ):
+                plan = " | ".join(
+                    r[3]
+                    for r in conn.execute(
+                        "EXPLAIN QUERY PLAN SELECT c.id FROM chunks AS c "
+                        "JOIN fts AS f ON f.rowid = c.id WHERE " + where, args
+                    )
+                )
+                with self.subTest(where=where):
+                    self.assertRegex(plan, r"SEARCH c USING (COVERING )?INDEX idx_chunks_symbol_")
+                    self.assertNotIn("SCAN c", plan)
+        finally:
+            conn.close()
+
+
 if __name__ == "__main__":
     unittest.main()

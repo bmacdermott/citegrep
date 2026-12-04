@@ -65,13 +65,27 @@ SCHEMA_STATEMENTS = (
     "path TEXT NOT NULL, "
     "kind TEXT NOT NULL, "
     "symbol TEXT NOT NULL, "
+    "symbol_lower TEXT NOT NULL, "
+    "symbol_tail TEXT NOT NULL, "
     "start_line INTEGER NOT NULL, "
     "end_line INTEGER NOT NULL, "
     "bytes INTEGER NOT NULL)",
     "CREATE INDEX idx_chunks_repo ON chunks(repo)",
-    "CREATE INDEX idx_chunks_symbol_lower ON chunks(lower(symbol))",
+    "CREATE INDEX idx_chunks_symbol_lower ON chunks(symbol_lower)",
+    "CREATE INDEX idx_chunks_symbol_tail ON chunks(symbol_tail)",
     "CREATE INDEX idx_chunks_path_lower ON chunks(lower(path))",
 )
+
+
+def symbol_keys(symbol: str) -> tuple[str, str]:
+    """``(symbol_lower, symbol_tail)`` for the indexed symbol lookups:
+    the lower-cased symbol, and its last dotted segment when it has more
+    than one (``URL.copy_with`` -> ``url.copy_with``, ``copy_with``), else
+    ``""``. Lower-casing happens here in Python, the same way the search side
+    lower-cases the query, so non-ASCII names compare consistently."""
+    lower = symbol.lower()
+    tail = lower.rsplit(".", 1)[1] if "." in lower else ""
+    return lower, tail
 
 
 class BuildError(Exception):
@@ -541,8 +555,8 @@ def _write_database(
                     "INSERT INTO fts_symbols(rowid, content) VALUES (?, ?)", sym_rows
                 )
                 conn.executemany(
-                    "INSERT INTO chunks(id, repo, path, kind, symbol, start_line, end_line, bytes) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO chunks(id, repo, path, kind, symbol, symbol_lower, symbol_tail, "
+                    "start_line, end_line, bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     chunk_rows,
                 )
                 fts_rows.clear()
@@ -571,6 +585,7 @@ def _write_database(
                     sym_rows.append((rowid, chunk.content))
                     chunk_rows.append(
                         (rowid, src.name, rel, chunk.kind, chunk.symbol,
+                         *symbol_keys(chunk.symbol),
                          chunk.start_line, chunk.end_line, size)
                     )
                 if len(fts_rows) >= BATCH_ROWS:

@@ -220,17 +220,17 @@ git clone --depth 1 --branch 0.28.1 https://github.com/encode/httpx /tmp/bench/h
 python benchmarks/compare_grep.py --repo /tmp/bench/httpx --out bench-results/httpx.md
 ```
 
-**Results** (citegrep 0.1.0, schema 3, Python 3.13, SQLite 3.53.1,
+**Results** (citegrep 0.1.0, schema 4, Python 3.13, SQLite 3.53.1,
 ripgrep 14.1.0, Linux x86_64; 12 queries × 20 runs; tokens are `chars/3`
 estimates and per-query medians):
 
 | Repository | Cold index | DB size | p50 citegrep / rg / git grep | Top-5 hits citegrep / rg | Tokens per query citegrep / rg / rg -C 5 |
 |---|---|---|---|---|---|
-| httpx 0.28.1 (Python, 125 files) | 0.36 s | 5.75 MiB | 2.2 ms / 5.5 ms / 4.2 ms | 11/12 / 8/12 | 1,504 / 60 / 529 |
+| httpx 0.28.1 (Python, 125 files) | 0.37 s | 5.80 MiB | 1.1 ms / 5.4 ms / 4.1 ms | 11/12 / 8/12 | 1,504 / 60 / 529 |
 | infra/config repo (multi-language) | pending | pending | pending | pending | pending |
 
 The p50 for citegrep is the in-process search core; the `citegrep query` CLI is
-33.8 ms p50 because it includes Python interpreter start-up.
+34.2 ms p50 because it includes Python interpreter start-up.
 
 Split by query type, the picture is very different:
 
@@ -252,6 +252,36 @@ Split by query type, the picture is very different:
 - One httpx file is still excluded: `tests/models/whatwg.json` (WHATWG URL test
   vectors) contains a `redis://user:password@` URL, which the DSN rule blocks
   by design. It is listed in `filtered_secret_files`.
+
+### Scaling
+
+rg reads every file on every query, so its cost grows with the size of the
+tree; it starts so fast that this only matters on large corpora. citegrep pays
+once to build the index and then looks things up. The table below indexes the
+httpx source package copied 1, 4, 16 and 64 times (about 75,000 chunks at 64×)
+and times each kind of query (mean of 20 runs, in-process; the rg column
+includes about 3 ms of process start-up).
+
+| Copies | Build | Exact name (`HTTPTransport`) | Concept (`basic auth header`) | Common word (`request`) | rg |
+|---|---|---|---|---|---|
+| 1× | 0.10 s | 0.6 ms | 0.4 ms | 0.8 ms | 4.5 ms |
+| 4× | 0.39 s | 0.7 ms | 0.5 ms | 1.6 ms | 4.2 ms |
+| 16× | 1.92 s | 0.6 ms | 0.7 ms | 2.7 ms | 5.4 ms |
+| 64× | 7.60 s | 1.1 ms | 1.6 ms | 8.4 ms | 5.1 ms |
+
+- Exact-name and concept lookups stay roughly flat: symbol lookups are
+  indexed equality and range scans on `chunks.symbol_lower` and
+  `chunks.symbol_tail`, and concept queries go through the FTS5 inverted index.
+  (Before schema 4, symbol lookups scanned every chunk and took 31.5 ms at 64×.)
+- A common word grows with the number of chunks that contain it, because BM25
+  has to score every match before it can pick the top 10. That is true of any
+  BM25 engine.
+- The path-substring fallback (used only when the other tiers return fewer
+  than `limit` results) still scans every chunk.
+- Builds are linear in corpus size, and any change means a full rebuild; there
+  are no incremental updates.
+- At the sizes most people index (tens of MB), rg is fast enough that speed
+  alone is not the reason to choose citegrep.
 
 ## When to Use citegrep — and When Not To
 
