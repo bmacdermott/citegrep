@@ -1,11 +1,12 @@
 """Filter scenarios: secret sniffing (including the letter-s regression) and
 binary / symlink / size / denied-dir / denied-name exclusions."""
 
+import json
 import os
 import sqlite3
 import unittest
 
-from _support import TempDirTestCase, build, write
+from _support import TempDirTestCase, build, git, git_available, write
 
 from citegrep.filter import FileFilter, find_secret, is_binary, is_denied_name
 
@@ -67,6 +68,105 @@ class SecretFilterTest(TempDirTestCase):
         for secret in (POSTGRES_URL, REDIS_URL, AWS_KEY, GITHUB_TOKEN, SK_KEY):
             self.assertNotIn(secret, stored)
 
+
+# DSN fixtures, assembled at runtime like the ones above.
+DSN_SECRETS = [
+    "postgresql" + "://app:hunter2@db.internal/app",
+    "postgresql+psycopg2" + "://app:hunter2@db/app",
+    "mysql" + "://root:toor@127.0.0.1:3306/x",
+    "redis" + "://:s3cretpw@cache:6379/0",
+    "mongodb+srv" + "://svc:pw123@cluster0.example.net/db",
+    "mssql" + "://sa:Passw0rd@sql:1433",
+    "amqp" + "://guest:guest@rabbit:5672/",
+    "amqps" + "://svc:pw@mq.example.com/vhost",
+]
+
+# http(s) example URLs with user:password, as found in URL-handling code and
+# HTTP client docs/tests (httpx/_urls.py, docs/advanced/proxies.md).
+HTTP_EXAMPLE_FILES = {
+    "httpx/_urls.py": (
+        "class URL:\n"
+        '    """\n'
+        '    url = httpx.URL("HTTPS://jo%40email.com' + ':a%20secret@müller.de:1234/pa%20th")\n'
+        '    """\n'
+        "    def copy_with(self, **kwargs):\n"
+        "        return self\n"
+    ),
+    "docs/proxies.md": "proxy = 'http://username" + ":password@localhost:8030'\n",
+    "tests/test_url.py": "assert url == 'https://user" + ":pass@example.com'\n",
+}
+
+
+class DsnSecretFilterTest(TempDirTestCase):
+    """url_credentials is limited to DB/broker DSNs; http(s) examples pass,
+    dedicated token/key patterns still block, and dropped files are named."""
+
+    def test_dsn_schemes_blocked(self):
+        for dsn in DSN_SECRETS:
+            with self.subTest(dsn=dsn):
+                self.assertEqual(find_secret("DATABASE_URL = '%s'" % dsn), "url_credentials")
+
+    def test_http_example_urls_not_flagged(self):
+        for rel, text in HTTP_EXAMPLE_FILES.items():
+            with self.subTest(rel=rel):
+                self.assertIsNone(find_secret(text))
+        for text in ("ftp://u" + ":p@host/file", "xpostgres://u" + ":p@h",
+                     "redis://localhost:6379", "postgres://localhost:5432/app"):
+            with self.subTest(text=text):
+                self.assertIsNone(find_secret(text))
+
+    def test_token_patterns_still_blocked_in_http_context(self):
+        # An http(s) URL no longer trips url_credentials, but a real token in
+        # it is still caught by its own pattern and drops the file.
+        self.assertEqual(find_secret("https://x" + ":%s@github.com/o/r" % GITHUB_TOKEN), "github_token")
+        self.assertEqual(find_secret("Authorization: Bearer " + SK_KEY), "sk_api_key")
+
+    def test_http_examples_indexed_and_secret_files_listed(self):
+        repo = self.path("repo")
+        for rel, text in {**HTTP_EXAMPLE_FILES, **SECRET_FILES}.items():
+            write(repo, rel, text)
+        db = self.path("index.db")
+        code, summary = build(repo, db)
+        self.assertEqual(code, 0, summary)
+        conn = sqlite3.connect(db)
+        indexed = {row[0] for row in conn.execute("SELECT DISTINCT path FROM chunks")}
+        conn.close()
+        self.assertEqual(indexed, set(HTTP_EXAMPLE_FILES))
+
+        expected = sorted(SECRET_FILES)
+        self.assertEqual(summary["filters"]["filtered_secret_files"], expected)
+        self.assertEqual(summary["repos"][0]["filters"]["filtered_secret_files"], expected)
+        self.assertEqual(summary["filters"]["filtered_secret"], len(expected))
+        # Paths only: no matched secret text anywhere in the summary.
+        dumped = json.dumps(summary)
+        for secret in (POSTGRES_URL, REDIS_URL, AWS_KEY, GITHUB_TOKEN, SK_KEY, "PRIVATE KEY"):
+            self.assertNotIn(secret, dumped)
+
+    def test_multi_repo_totals_name_the_repo(self):
+        a, b = self.path("a"), self.path("b")
+        write(a, "ok.py", "x = 1\n")
+        write(a, "conf/db.py", "URL = '%s'\n" % DSN_SECRETS[0])
+        write(b, "ci/token.txt", "token: %s\n" % GITHUB_TOKEN)
+        code, summary = build([a, b], self.path("index.db"), names=["svc-a", "svc-b"])
+        self.assertEqual(code, 0, summary)
+        self.assertEqual(summary["filters"]["filtered_secret_files"],
+                         ["svc-a:conf/db.py", "svc-b:ci/token.txt"])
+        by_name = {r["name"]: r["filters"]["filtered_secret_files"] for r in summary["repos"]}
+        self.assertEqual(by_name, {"svc-a": ["conf/db.py"], "svc-b": ["ci/token.txt"]})
+
+    def test_git_source_lists_secret_files(self):
+        if not git_available():
+            self.skipTest("git not installed")
+        repo = self.path("gitrepo")
+        write(repo, "app.py", "def main():\n    pass\n")
+        write(repo, "settings/prod.py", "DB = '%s'\n" % DSN_SECRETS[2])
+        git(repo, "init", "-q")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "init")
+        code, summary = build(repo, self.path("index.db"))
+        self.assertEqual(code, 0, summary)
+        self.assertEqual(summary["repos"][0]["source"], "git")
+        self.assertEqual(summary["filters"]["filtered_secret_files"], ["settings/prod.py"])
 
 class ExclusionTest(TempDirTestCase):
     """Scenario 7: symlinks, NUL-byte files, .env.local, .git/, node_modules/,

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 DEFAULT_MAX_FILE_BYTES = 4 * 1024 * 1024  # 4 MiB: never read anything larger
 DEFAULT_FTS_MAX_BYTES = 1024 * 1024  # 1 MiB: never put anything larger in FTS
@@ -144,11 +144,29 @@ DENY_NAME_PATTERNS = (
 # whitespace class. (In POSIX ERE, ``[^:/\s]`` means "not colon, slash,
 # backslash or the letter s", which let ``postgres://postgres:secret@host``
 # slip through because the user name contains an ``s``.)
+#
+# ``url_credentials`` only fires for database and message-broker DSN schemes.
+# ``user:password@host`` in an ``http(s)://`` URL is almost always an example
+# in docs, tests or URL-handling code (httpx's ``_urls.py`` is one), and
+# flagging it dropped whole source files. Real API credentials are still
+# caught by the dedicated token/key patterns below, and any match still drops
+# the whole file (fail closed).
+DSN_SCHEMES = (
+    "postgres",
+    "postgresql",
+    "mysql",
+    "redis",
+    "mongodb",
+    "mssql",
+    "amqp",
+    "amqps",
+)
 SECRET_PATTERNS = (
     (
         "url_credentials",
         re.compile(
-            r"\b[a-z][a-z0-9+.\-]*://[^\s:/@'\"<>]+:[^\s/@'\"<>]+@[^\s/@'\"<>]+",
+            r"(?<![a-z0-9+.\-])(?:%s)(?:\+[a-z0-9]+)?://[^\s:/@'\"<>]*:[^\s/@'\"<>]+@[^\s/@'\"<>]+"
+            % "|".join(DSN_SCHEMES),
             re.IGNORECASE,
         ),
     ),
@@ -178,13 +196,23 @@ class FilterStats:
     filtered_binary: int = 0
     filtered_secret: int = 0
     filtered_special: int = 0
+    # Relative paths of files dropped by the secret rules. Only the path is
+    # kept, never the matched text.
+    filtered_secret_files: list[str] = field(default_factory=list)
 
-    def add(self, other: "FilterStats") -> None:
+    def add(self, other: "FilterStats", prefix: str = "") -> None:
+        """Add ``other``'s counters to this one. ``prefix`` is prepended to
+        ``other``'s secret file paths (used for multi-repo totals)."""
         for key, value in asdict(other).items():
-            setattr(self, key, getattr(self, key) + value)
+            if key == "filtered_secret_files":
+                self.filtered_secret_files.extend(prefix + p for p in value)
+            else:
+                setattr(self, key, getattr(self, key) + value)
 
     def as_dict(self) -> dict:
-        return asdict(self)
+        out = asdict(self)
+        out["filtered_secret_files"] = sorted(set(self.filtered_secret_files))
+        return out
 
 
 def is_denied_dir(name: str) -> bool:
@@ -279,9 +307,11 @@ class FileFilter:
             return "empty"
         return None
 
-    def check_content(self, data: bytes) -> tuple[str | None, str]:
+    def check_content(self, data: bytes, relpath: str | None = None) -> tuple[str | None, str]:
         """Rules that need the bytes. Returns ``(reason, text)``; ``reason``
-        is ``None`` when the file may be indexed."""
+        is ``None`` when the file may be indexed. ``relpath``, when given, is
+        recorded in ``stats.filtered_secret_files`` if the file is dropped
+        for containing a secret."""
         if not data.strip():
             self.stats.filtered_empty += 1
             return "empty", ""
@@ -294,6 +324,8 @@ class FileFilter:
         text = decode_text(data)
         if find_secret(text) is not None:
             self.stats.filtered_secret += 1
+            if relpath is not None:
+                self.stats.filtered_secret_files.append(relpath)
             return "secret", ""
         self.stats.files_indexed += 1
         return None, text
