@@ -65,8 +65,11 @@ class StdioEndToEndTest(FixtureIndexCase):
         discover = by_id[1]["result"]
         self.assertEqual(discover["resultType"], "complete")
         self.assertEqual(discover["supportedVersions"], ["2026-07-28", "2025-11-25", "2025-06-18"])
-        self.assertIn("tools", discover["capabilities"])
-        self.assertIn("instructions", discover)
+        self.assertEqual(discover["capabilities"], {"tools": {"listChanged": False}})
+        self.assertIsInstance(discover["instructions"], str)
+        self.assertIs(type(discover["ttlMs"]), int)
+        self.assertEqual(discover["ttlMs"], 300_000)
+        self.assertEqual(discover["cacheScope"], "public")
         self.assertEqual(
             discover["_meta"]["io.modelcontextprotocol/serverInfo"],
             {"name": "citegrep", "version": citegrep.__version__},
@@ -115,16 +118,39 @@ class StdioEndToEndTest(FixtureIndexCase):
             rpc(3, "tools/call", {"name": "repo_search", "arguments": {"query": "RepoIndex.query"}}),
             rpc(4, "tools/call", {"name": "repo_search", "arguments": {"query": "()"}}),
             rpc(5, "ping"),
+            rpc(6, "tools/call", {"name": "repo_status", "arguments": {}}),
         ]
         proc = self.run_session(lines)
         by_id = {m["id"]: m for m in map(json.loads, proc.stdout.decode("utf-8").splitlines())}
-        for i in range(1, 6):
+        for i in range(1, 7):
             self.assertEqual(by_id[i]["result"]["resultType"], "complete", by_id[i])
         self.assertIsInstance(by_id[2]["result"]["ttlMs"], int)
         self.assertEqual(by_id[2]["result"]["cacheScope"], "public")
         self.assertIs(by_id[3]["result"]["isError"], False)
         self.assertIs(by_id[4]["result"]["isError"], True)
         self.assertEqual(by_id[5]["result"], {"resultType": "complete"})
+        self.assertIs(by_id[6]["result"]["isError"], False)
+        for call_id in (3, 4, 6):
+            self.assertNotIn("ttlMs", by_id[call_id]["result"])
+            self.assertNotIn("cacheScope", by_id[call_id]["result"])
+
+    def test_legacy_initialize_and_list_tools(self):
+        for version in ("2025-06-18", "2025-11-25"):
+            with self.subTest(version=version):
+                proc = self.run_session([
+                    rpc(1, "initialize", {
+                        "protocolVersion": version,
+                        "capabilities": {},
+                        "clientInfo": {"name": "test", "version": "0"},
+                    }),
+                    json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                    rpc(2, "tools/list"),
+                ])
+                init, tools = [json.loads(line)["result"] for line in proc.stdout.splitlines()]
+                self.assertEqual(init["protocolVersion"], version)
+                self.assertNotIn("resultType", init)
+                self.assertNotIn("resultType", tools)
+                self.assertEqual([tool["name"] for tool in tools["tools"]], ["repo_search", "repo_status"])
 
     def test_s19_unknown_tool_is_protocol_error(self):
         proc = self.run_session([rpc(1, "tools/call", {"name": "rm_rf", "arguments": {}})])

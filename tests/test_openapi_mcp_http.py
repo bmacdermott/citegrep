@@ -8,7 +8,7 @@ import urllib.parse
 
 from _support import HttpServerCase
 
-from citegrep import SCHEMA_VERSION
+from citegrep import SCHEMA_VERSION, __version__
 
 LATEST = "2026-07-28"
 
@@ -39,9 +39,14 @@ class Mcp2026HeaderTest(HttpServerCase):
         discover = body["result"]
         self.assertEqual(discover["resultType"], "complete")
         self.assertEqual(discover["supportedVersions"], [LATEST, "2025-11-25", "2025-06-18"])
-        self.assertIn("tools", discover["capabilities"])
+        self.assertEqual(discover["capabilities"], {"tools": {"listChanged": False}})
+        self.assertIsInstance(discover["instructions"], str)
+        self.assertIs(type(discover["ttlMs"]), int)
+        self.assertEqual(discover["ttlMs"], 300_000)
+        self.assertEqual(discover["cacheScope"], "public")
         self.assertEqual(
-            discover["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "citegrep"
+            discover["_meta"]["io.modelcontextprotocol/serverInfo"],
+            {"name": "citegrep", "version": __version__},
         )
         self.assertNotIn("protocolVersion", discover)
 
@@ -59,6 +64,8 @@ class Mcp2026HeaderTest(HttpServerCase):
         self.assertEqual(body["result"]["resultType"], "complete")
         self.assertIs(body["result"]["isError"], False)
         self.assertIn("deploy_trees_sync_ff", body["result"]["content"][0]["text"])
+        self.assertNotIn("ttlMs", body["result"])
+        self.assertNotIn("cacheScope", body["result"])
 
         status, body = self.post(rpc(4, "ping"), **{"Mcp-Method": "ping"})
         self.assertEqual((status, body["result"]), (200, {"resultType": "complete"}))

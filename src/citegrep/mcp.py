@@ -252,6 +252,8 @@ class McpServer:
             "supportedVersions": list(SUPPORTED_VERSIONS),
             "capabilities": CAPABILITIES,
             "instructions": INSTRUCTIONS,
+            "ttlMs": TOOLS_TTL_MS,
+            "cacheScope": TOOLS_CACHE_SCOPE,
             "_meta": {
                 SERVER_INFO_META_KEY: {"name": SERVER_INFO["name"], "version": SERVER_INFO["version"]}
             },
