@@ -9,6 +9,7 @@ import unittest
 from _support import FixtureIndexCase, cli_env, run_cli
 
 import citegrep
+from citegrep import SCHEMA_VERSION
 from citegrep.mcp import McpServer
 
 
@@ -104,7 +105,7 @@ class StdioEndToEndTest(FixtureIndexCase):
         self.assertEqual(by_id[7]["result"], {})
         self.assertEqual(by_id[8]["error"]["code"], -32601)
         self.assertIs(by_id[9]["result"]["isError"], False)
-        self.assertEqual(json.loads(by_id[9]["result"]["content"][0]["text"])["schema_version"], 2)
+        self.assertEqual(json.loads(by_id[9]["result"]["content"][0]["text"])["schema_version"], SCHEMA_VERSION)
         self.assertEqual(by_id[None]["error"]["code"], -32700)
 
     def test_s19_stateless_session_marks_results_complete(self):

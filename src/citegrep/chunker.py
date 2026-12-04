@@ -36,6 +36,16 @@ PYTHON_SUFFIXES = (".py", ".pyi")
 
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
 
+# Identifier splitting for the FTS ``terms`` column. ``_IDENT`` matches the
+# same runs the ``unicode61 tokenchars '_-.'`` tokenizer keeps together, so
+# every compound identifier in ``content`` gets its parts in ``terms``.
+_IDENT = re.compile(r"[A-Za-z0-9_\-.]+")
+_ALNUM = re.compile(r"[A-Za-z0-9]+")
+# Acronym before a capitalized word (HTTP|Transport), capitalized or lower
+# words (Basic|Auth), remaining upper runs (URL), digits glued to the word
+# before them (base64|Encode, HTTP2|Connection), and bare digit runs.
+_CAMEL = re.compile(r"[A-Z]+[0-9]*(?=[A-Z][a-z])|[A-Z]?[a-z]+[0-9]*|[A-Z]+[0-9]*|[0-9]+")
+
 
 @dataclass(frozen=True)
 class Chunk:
@@ -48,6 +58,39 @@ class Chunk:
     @property
     def bytes(self) -> int:
         return len(self.content.encode("utf-8"))
+
+
+def split_identifier(token: str) -> list[str]:
+    """Lower-cased word parts of one identifier.
+
+    ``BasicAuth`` -> ``basic auth``, ``HTTPTransport`` -> ``http transport``,
+    ``async_pre_call_hook`` -> ``async pre call hook``, ``repo-index`` ->
+    ``repo index``, ``RepoIndex.query`` -> ``repo index query``. A single
+    capital that starts a word is also joined to that word (``GZipDecoder``
+    -> ``g zip gzip decoder``), so the usual spelling of the prefix matches.
+    """
+    parts: list[str] = []
+    for run in _ALNUM.findall(token):
+        words = _CAMEL.findall(run) or [run]
+        for i, word in enumerate(words):
+            parts.append(word.lower())
+            if len(word) == 1 and word.isupper() and i + 1 < len(words):
+                parts.append((word + words[i + 1]).lower())
+    return parts
+
+
+def identifier_terms(text: str) -> str:
+    """Space-separated word parts of every compound identifier in ``text``
+    (in order, repeats kept so BM25 term frequency stays meaningful).
+    Single-word tokens are left out: ``content`` already indexes them."""
+    out: list[str] = []
+    for token in _IDENT.findall(text):
+        if not any(c.isalpha() for c in token):
+            continue
+        parts = split_identifier(token)
+        if len(parts) > 1:
+            out.extend(parts)
+    return " ".join(out)
 
 
 def split_lines(text: str) -> list[str]:

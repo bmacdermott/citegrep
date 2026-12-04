@@ -92,7 +92,11 @@ are resolved against the config file:
 ```
 
 `citegrep index` prints a JSON build summary to stdout (files, chunks,
-`total_bytes`, and per-reason filter counts). It exits 0 when the index was
+`total_bytes`, and per-reason filter counts). Files dropped by the secret
+rules are also listed by relative path in `filters.filtered_secret_files`
+(sorted; the matched text is never recorded), both per repository and in the
+top-level totals, where each path is prefixed with `<repo>:` when more than
+one repository is indexed. It exits 0 when the index was
 built or was already up to date, and 1 when any repository failed. A failed
 build leaves the existing index untouched.
 
@@ -101,13 +105,19 @@ build leaves the existing index untouched.
 **1. SQLite FTS5 with two tokenizers.** Chunk text goes into an FTS5 table whose
 `unicode61` tokenizer keeps `_`, `-` and `.` inside tokens. That makes
 `deploy_trees_sync_ff`, `RepoIndex.query` and `repo-index-server` single,
-exactly matchable words, ranked with BM25. The same text also goes into a
+exactly matchable words, ranked with BM25. Next to the verbatim `content`
+column, a `terms` column holds the word parts of every compound identifier in
+the chunk (`BasicAuth` → `basic auth`, `HTTPTransport` → `http transport`,
+`GZipDecoder` → `g gzip zip decoder`, `async_pre_call_hook` →
+`async pre call hook`). Queries match `{content terms}`, so a multi-word query
+such as `basic auth header` reaches CamelCase and snake_case names, while
+returned snippets always come from `content` and are unchanged. The same text also goes into a
 `trigram` table, so a fragment such as `pre_call` still finds
 `async_pre_call_hook` when the exact search comes up empty. Python symbol names,
 including `Class.method`, are stored next to each chunk and matched first. Path
 matches come last and are capped at 20 files, so a common word like `src`
-cannot crowd out real hits. Matching is limited to chunk content, so a repo or
-branch name never matches every row.
+cannot crowd out real hits. Matching is limited to the `content` and `terms`
+columns, so a repo or branch name never matches every row.
 
 **2. Python AST chunks, 50/10 windows for everything else.** Python files are
 parsed with the standard `ast` module. Each top-level function is one chunk.
@@ -133,9 +143,16 @@ reads no files except the database and the optional status file. It never needs
 your working trees or `.git` directories. Before anything is indexed, citegrep
 skips denied directories (`.git`, `node_modules`, `dist`, `vendor`, `secrets`,
 ...), symlinks, binary files, empty files, oversized files, key and dotenv
-files, archives and media. It also drops any file that looks like it contains a
-secret: connection strings with passwords, cloud and GitHub tokens, `sk-` keys,
-PEM private-key blocks. Over HTTP it binds `127.0.0.1` by default. To block DNS
+files, archives and media. It also drops any whole file that looks like it contains
+a secret: database and broker DSNs with a password (`postgres`, `postgresql`,
+`mysql`, `redis`, `mongodb`, `mssql`, `amqp`, `amqps`, including `+driver`
+forms such as `postgresql+psycopg2://`), AWS, GitHub, GitLab, Slack and Google
+keys, `sk-` keys, and PEM private-key blocks. `user:password@` in an
+`http(s)://` URL is not treated as a secret on its own: those are almost
+always examples in HTTP client code, docs and tests, and flagging them dropped
+whole source files (httpx's `_urls.py`, for one). A real token in such a URL is
+still caught by its own pattern. Every dropped file is named in the build
+summary. Over HTTP it binds `127.0.0.1` by default. To block DNS
 rebinding it answers 403 to any non-loopback `Origin` (unless allowed with
 `--allowed-origin`) and to any `Host` header other than loopback, a bound
 address, `host.docker.internal` or an `--allowed-host` value. It
@@ -203,12 +220,38 @@ git clone --depth 1 --branch 0.28.1 https://github.com/encode/httpx /tmp/bench/h
 python benchmarks/compare_grep.py --repo /tmp/bench/httpx --out bench-results/httpx.md
 ```
 
-**Results: pending local execution.** No numbers have been recorded yet.
+**Results** (citegrep 0.1.0, schema 3, Python 3.13, SQLite 3.53.1,
+ripgrep 14.1.0, Linux x86_64; 12 queries × 20 runs; tokens are `chars/3`
+estimates and per-query medians):
 
 | Repository | Cold index | DB size | p50 citegrep / rg / git grep | Top-5 hits citegrep / rg | Tokens per query citegrep / rg / rg -C 5 |
 |---|---|---|---|---|---|
-| httpx (Python) | pending | pending | pending | pending | pending |
+| httpx 0.28.1 (Python, 125 files) | 0.36 s | 5.75 MiB | 2.2 ms / 5.5 ms / 4.2 ms | 11/12 / 8/12 | 1,504 / 60 / 529 |
 | infra/config repo (multi-language) | pending | pending | pending | pending | pending |
+
+The p50 for citegrep is the in-process search core; the `citegrep query` CLI is
+33.8 ms p50 because it includes Python interpreter start-up.
+
+Split by query type, the picture is very different:
+
+| httpx query type | Top-5 hits citegrep / rg | Median tokens citegrep / rg / rg -C 5 |
+|---|---|---|
+| Symbol and dotted (8), rg given `class X` / `def y` | 8/8 / 8/8 | 1,571 / 24 / 219 |
+| Concept (4), rg given one keyword | 3/4 / 0/4 | 986 / 1,742 / 9,856 |
+
+- When you already know the exact definition pattern, `rg 'class Foo'` or
+  `rg 'def bar'` finds it with a median of about 1.5% of citegrep's output,
+  because citegrep returns up to 10 ranked snippets rather than one line. The
+  gap closes when the pattern is common (`def stream`: 379 vs 390 tokens).
+- For concept queries citegrep finds the definition rg misses and returns
+  5–50× fewer tokens than `rg -C 5`.
+- The one remaining miss, `basic auth header`, ranks
+  `BasicAuth._build_auth_header` second, but the benchmark only counts a hit
+  whose line range includes `class BasicAuth`, and the class header chunk is
+  not in the top 5.
+- One httpx file is still excluded: `tests/models/whatwg.json` (WHATWG URL test
+  vectors) contains a `redis://user:password@` URL, which the DSN rule blocks
+  by design. It is listed in `filtered_secret_files`.
 
 ## When to Use citegrep — and When Not To
 
@@ -235,6 +278,10 @@ python benchmarks/compare_grep.py --repo /tmp/bench/httpx --out bench-results/ht
 - **You are actively editing a single local repository in Claude Code, Codex, or your terminal.**
   Built-in ripgrep (`rg`) and `git grep` are already fast, zero-setup, and always
   reflect uncommitted edits on disk with zero indexing lag.
+- **You already know the exact definition pattern.**
+  `rg 'class Foo'` or `rg 'def bar'` returns one line, while citegrep returns up
+  to 10 ranked snippets. On httpx that is about 24 tokens for rg against about
+  1,500 for citegrep (see the benchmark above).
 - **You need arbitrary regular expressions or exhaustive caller lists.**
   FTS5 is not a regex engine, and citegrep intentionally truncates output at a
   token budget. If you need every occurrence of `foo_bar` before a refactor, use
@@ -260,4 +307,4 @@ runs it on Python 3.11, 3.12 and 3.13.
 
 ## License
 
-To be decided before the first tagged release.
+Apache License 2.0. See [LICENSE](LICENSE).

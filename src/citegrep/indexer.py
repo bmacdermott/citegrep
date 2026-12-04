@@ -38,7 +38,7 @@ from datetime import datetime, timezone
 from typing import Callable, Iterator
 
 from citegrep import SCHEMA_VERSION, __version__
-from citegrep.chunker import chunk_file
+from citegrep.chunker import chunk_file, identifier_terms
 from citegrep.filter import (
     DEFAULT_FTS_MAX_BYTES,
     DEFAULT_MAX_FILE_BYTES,
@@ -56,7 +56,7 @@ BATCH_ROWS = 1000
 SCHEMA_STATEMENTS = (
     "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     "CREATE VIRTUAL TABLE fts USING fts5("
-    "repo, path, branch, revision, content, "
+    "repo, path, branch, revision, content, terms, "
     "tokenize = \"unicode61 tokenchars '_-.'\")",
     "CREATE VIRTUAL TABLE fts_symbols USING fts5(content, tokenize = 'trigram')",
     "CREATE TABLE chunks ("
@@ -314,7 +314,7 @@ def iter_dir_files(
                     data = fh.read(ffilter.size_limit + 1)
             except OSError as exc:
                 raise BuildError("cannot read %s: %s" % (full, exc.strerror)) from exc
-            reason, text = ffilter.check_content(data)
+            reason, text = ffilter.check_content(data, rel)
             if reason is None:
                 source.source_bytes += len(data)
                 yield rel, text
@@ -374,7 +374,7 @@ def iter_git_files(source: RepoSource, ffilter: FileFilter) -> Iterator[tuple[st
                 raise BuildError("git cat-file could not read %s (%s)" % (rel, oid))
             data = proc.stdout.read(int(header[2]))
             proc.stdout.read(1)  # trailing newline
-            reason, text = ffilter.check_content(data)
+            reason, text = ffilter.check_content(data, rel)
             if reason is None:
                 source.source_bytes += len(data)
                 yield rel, text
@@ -533,8 +533,8 @@ def _write_database(
         def flush() -> None:
             if fts_rows:
                 conn.executemany(
-                    "INSERT INTO fts(rowid, repo, path, branch, revision, content) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO fts(rowid, repo, path, branch, revision, content, terms) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
                     fts_rows,
                 )
                 conn.executemany(
@@ -564,7 +564,10 @@ def _write_database(
                     size = chunk.bytes
                     src.chunks += 1
                     src.total_bytes += size
-                    fts_rows.append((rowid, src.name, rel, src.branch, src.commit, chunk.content))
+                    fts_rows.append(
+                        (rowid, src.name, rel, src.branch, src.commit, chunk.content,
+                         identifier_terms(chunk.content))
+                    )
                     sym_rows.append((rowid, chunk.content))
                     chunk_rows.append(
                         (rowid, src.name, rel, chunk.kind, chunk.symbol,
@@ -686,8 +689,9 @@ def build_index(
         raise
 
     totals = FilterStats()
+    multi = len(sources) > 1
     for src in sources:
-        totals.add(src.stats)
+        totals.add(src.stats, prefix=src.name + ":" if multi else "")
     return finish(
         0,
         "built",

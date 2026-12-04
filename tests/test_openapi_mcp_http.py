@@ -8,6 +8,8 @@ import urllib.parse
 
 from _support import HttpServerCase
 
+from citegrep import SCHEMA_VERSION
+
 LATEST = "2026-07-28"
 
 
@@ -330,7 +332,7 @@ class OpenApiContractTest(HttpServerCase):
         status, _, raw = self.request("GET", "/")
         payload = json.loads(raw)
         self.assertEqual(status, 200)
-        self.assertEqual(payload["schema_version"], 2)
+        self.assertEqual(payload["schema_version"], SCHEMA_VERSION)
         self.assertGreater(payload["chunk_count"], 0)
         self.assertEqual({r["name"] for r in payload["repos"]}, {"fixture-repo", "other-repo"})
         self.assertEqual(payload["estimator"], "chars/3")

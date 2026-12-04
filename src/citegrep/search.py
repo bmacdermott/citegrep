@@ -239,18 +239,27 @@ def _filters(params: SearchParams, repo_col: str, path_col: str) -> tuple[str, l
     return "".join(" AND " + c for c in clauses), args
 
 
+MATCH_COLUMNS = "{content terms}"
+
+
 def fts_query_forms(query: str) -> list[str]:
     """The three FTS5 forms tried in order, each scoped to the ``content``
-    column so repo/path/branch/commit metadata never produce matches.
+    and ``terms`` columns so repo/path/branch/commit metadata never produce
+    matches. ``content`` is the verbatim chunk text; ``terms`` holds the word
+    parts of its compound identifiers (``BasicAuth`` -> ``basic auth``), so
+    multi-word queries reach CamelCase and snake_case names.
 
     1. the raw query (FTS5 syntax: phrases, OR, NOT, prefix ``*``),
     2. one quoted phrase, for dotted/colon tokens like ``RepoIndex.query``,
     3. ``"t1" AND "t2"`` over ``[A-Za-z0-9_]+`` runs, minus bare operators.
     """
-    forms = ["content : (%s)" % query, 'content : ("%s")' % query.replace('"', '""')]
+    forms = [
+        "%s : (%s)" % (MATCH_COLUMNS, query),
+        '%s : ("%s")' % (MATCH_COLUMNS, query.replace('"', '""')),
+    ]
     tokens = [t for t in re.findall(r"[A-Za-z0-9_]+", query) if t.lower() not in _FTS_KEYWORDS]
     if tokens:
-        forms.append("content : (%s)" % " AND ".join('"%s"' % t for t in tokens))
+        forms.append("%s : (%s)" % (MATCH_COLUMNS, " AND ".join('"%s"' % t for t in tokens)))
     return forms
 
 
