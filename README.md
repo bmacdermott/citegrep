@@ -1,0 +1,263 @@
+# citegrep
+
+Read-only code search for LLM agents and chat UIs. citegrep indexes one or more
+local directories or Git repositories into a single SQLite file, then serves
+ranked, line-numbered, commit-cited, token-budgeted snippets over:
+
+- a CLI (`citegrep query`),
+- MCP over stdio (Claude Code, Codex, OpenCode, desktop clients),
+- MCP over Streamable HTTP (`/mcp`),
+- an OpenAPI 3.0.3 tool server (`/openapi.json`, `/repo_search`) for Open WebUI.
+
+It is one small Python package with **zero dependencies**: Python 3.11+ and the
+`sqlite3` module that ships with it (FTS5 with the trigram tokenizer, SQLite
+3.34 or newer). No vector database, no embeddings, no GPU, no API keys.
+
+Every result carries `(repo, path, branch, commit, kind, symbol, start_line,
+end_line)`, so an agent or a reviewer can check exactly which revision a
+snippet came from.
+
+## Install
+
+From a clone (not yet published to PyPI):
+
+```bash
+pip install .            # or: pipx install .
+citegrep --version
+```
+
+## Quickstart
+
+### Claude Code (stdio)
+
+```bash
+citegrep index . --db ~/.cache/citegrep/index.db
+claude mcp add citegrep -- citegrep serve --stdio --db ~/.cache/citegrep/index.db
+```
+
+### Claude Code / OpenCode (HTTP)
+
+```bash
+citegrep serve --http --db ~/.cache/citegrep/index.db --port 8890
+claude mcp add --transport http citegrep http://127.0.0.1:8890/mcp
+```
+
+### Open WebUI (OpenAPI tool server)
+
+Open WebUI running in Docker reaches the host through the Docker bridge, so bind
+the bridge gateway address as well as loopback:
+
+```bash
+citegrep serve --http --db ~/.cache/citegrep/index.db --port 8890 \
+  --bind 127.0.0.1 --bind 172.17.0.1
+```
+
+Then add a tool server connection in Open WebUI pointing at
+`http://host.docker.internal:8890/openapi.json` (URL `http://host.docker.internal:8890`,
+OpenAPI spec path `openapi.json`).
+
+Notes:
+
+- `172.17.0.1` is Docker's usual default bridge gateway; check yours with
+  `ip -4 addr show docker0`. Every container on that bridge can reach a server
+  bound there.
+- On Linux, start the Open WebUI container with
+  `--add-host=host.docker.internal:host-gateway`.
+- The spec documents two operations, so Open WebUI registers two tools:
+  `POST /repo_search` (`repo_search`) and `GET /` (`repo_status`).
+  `GET /repo_search?query=...` also works for quick checks with `curl`, but it is
+  left out of the spec so there is only one search tool.
+
+### Command reference
+
+```text
+citegrep index <path> [<path>...] --db <index.db> [--repo-name NAME] [--config repos.json]
+               [--status status.json] [--force] [--max-file-bytes 4194304] [--fts-max-bytes 1048576]
+citegrep query <query> --db <index.db> [--repo R] [--path-glob G] [--extension E]
+               [--limit 10] [--max-snippet-tokens 150] [--json]
+citegrep serve --db <index.db> --stdio
+citegrep serve --db <index.db> --http [--bind 127.0.0.1] [--port 8890] [--status status.json]
+               [--allowed-origin ORIGIN] [--allowed-host HOST] [--legacy-sse]
+citegrep status --db <index.db> [--status status.json]
+```
+
+`--config repos.json` indexes several repositories in one build. Relative paths
+are resolved against the config file:
+
+```json
+{"repos": [
+  {"path": "../service-a", "name": "acme/service-a"},
+  {"path": "../infra"}
+]}
+```
+
+`citegrep index` prints a JSON build summary to stdout (files, chunks,
+`total_bytes`, and per-reason filter counts). It exits 0 when the index was
+built or was already up to date, and 1 when any repository failed. A failed
+build leaves the existing index untouched.
+
+## How it works: five design choices
+
+**1. SQLite FTS5 with two tokenizers.** Chunk text goes into an FTS5 table whose
+`unicode61` tokenizer keeps `_`, `-` and `.` inside tokens. That makes
+`deploy_trees_sync_ff`, `RepoIndex.query` and `repo-index-server` single,
+exactly matchable words, ranked with BM25. The same text also goes into a
+`trigram` table, so a fragment such as `pre_call` still finds
+`async_pre_call_hook` when the exact search comes up empty. Python symbol names,
+including `Class.method`, are stored next to each chunk and matched first. Path
+matches come last and are capped at 20 files, so a common word like `src`
+cannot crowd out real hits. Matching is limited to chunk content, so a repo or
+branch name never matches every row.
+
+**2. Python AST chunks, 50/10 windows for everything else.** Python files are
+parsed with the standard `ast` module. Each top-level function is one chunk.
+Each class gets a header chunk (bases, docstring and attributes, up to the first
+method) plus one chunk per method, named `Class.method`. All remaining
+top-level code (imports, constants, wiring) is kept as `module` chunks, so files
+like `__init__.py` or `settings.py` are never dropped. Every other file, and any
+Python file that does not parse, is cut into 50-line windows that overlap by 10
+lines. Chunk boundaries never depend on fragile regex parsers.
+
+**3. Token budgets measured at three characters per token.** Budgets are
+estimated as `chars/3`, which tracks the cl100k tokenizer closely on real code
+and errs on the safe side. Snippets default to 150 tokens (maximum 500) and are
+cut at whole lines, each prefixed with its 1-based line number, with a trailing
+`…` line when cut. When the matching line would fall outside the budget, the
+snippet starts just above it instead. A whole response is capped at 2,400
+tokens: once the next result would go over, citegrep stops and sets
+`truncated: true`.
+
+**4. Read-only serving with filtering before indexing.** The server opens the
+database with SQLite's `mode=ro` (plus `query_only`), runs no subprocesses, and
+reads no files except the database and the optional status file. It never needs
+your working trees or `.git` directories. Before anything is indexed, citegrep
+skips denied directories (`.git`, `node_modules`, `dist`, `vendor`, `secrets`,
+...), symlinks, binary files, empty files, oversized files, key and dotenv
+files, archives and media. It also drops any file that looks like it contains a
+secret: connection strings with passwords, cloud and GitHub tokens, `sk-` keys,
+PEM private-key blocks. Over HTTP it binds `127.0.0.1` by default. To block DNS
+rebinding it answers 403 to any non-loopback `Origin` (unless allowed with
+`--allowed-origin`) and to any `Host` header other than loopback, a bound
+address, `host.docker.internal` or an `--allowed-host` value. It
+rejects request bodies over 64 KiB with 413, and does not hold long-lived SSE
+streams open unless you pass `--legacy-sse`.
+
+**5. Atomic database swaps.** Each build writes a fresh database next to the
+target (`<db>.tmp.<pid>`), commits it in one transaction of parameterized
+inserts, `fsync`s it, and moves it into place with `os.replace`. Readers see
+either the old index or the new one, never a half-built file. If any
+repository fails, the build stops and the live index is left byte-for-byte
+unchanged. A fingerprint of the inputs (Git HEADs, or file sizes and times for
+plain directories, plus settings) is stored in the index, and unchanged inputs
+skip the rebuild unless you pass `--force`.
+
+### Provenance: what gets indexed
+
+- **Git repositories** are indexed from the `HEAD` commit (read with
+  `git ls-tree` and `git cat-file`), not from the working tree. Each snippet
+  then matches the commit SHA it is cited with. Uncommitted and untracked
+  changes are not indexed. Commit them and re-run `citegrep index`.
+- **Plain directories** are read from disk and recorded as `branch="local"`,
+  `commit="untracked"`.
+
+## MCP support
+
+citegrep exposes two tools: `repo_search` and `repo_status`. Both are annotated
+`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true` and
+`openWorldHint: false`, and both use JSON Schema 2020-12 input schemas. Tool
+errors, such as a bad `limit` or an unusable query, come back as results with
+`isError: true`.
+
+- **2026-07-28 (stateless).** `server/discover` returns `supportedVersions`,
+  `capabilities`, `instructions` and the server name and version under
+  `_meta["io.modelcontextprotocol/serverInfo"]`. Results carry
+  `resultType: "complete"`, and `tools/list` adds `ttlMs` and
+  `cacheScope: "public"`. Over HTTP, a request with
+  `MCP-Protocol-Version: 2026-07-28` must send `Mcp-Method` (and, for
+  `tools/call`, `Mcp-Name`) headers that match the JSON-RPC body; a missing or
+  mismatched header gets HTTP 400 with JSON-RPC error `-32020`. `GET /mcp`
+  returns 405.
+- **2025-06-18 / 2025-11-25.** `initialize`, `notifications/initialized` (HTTP
+  202 with an empty body), `ping`, `tools/list`, `tools/call`. POST responses use
+  SSE framing (`X-Accel-Buffering: no`) when the client accepts only
+  `text/event-stream`, and plain JSON otherwise. Responses keep the 2025 shape
+  (no `resultType`).
+
+Over HTTP, the revision is taken from each request's `MCP-Protocol-Version`
+header; a request without one is answered in the 2025 shape. Over stdio, a
+session that opens with `initialize` keeps the version it negotiated, and any
+other session is treated as 2026-07-28.
+
+Over stdio, stdout carries only JSON-RPC messages. Logs go to stderr.
+
+## Benchmark
+
+`benchmarks/compare_grep.py` compares citegrep with `rg` and `git grep` on local
+clones. It reports cold index time and size, p50/p95 query latency, output size
+in tokens, and whether the canonical definition is in the top 5 hits. It also
+lists the queries where rg wins. A 12-query set for httpx is included in
+`benchmarks/queries/httpx.json`.
+
+```bash
+git clone --depth 1 --branch 0.28.1 https://github.com/encode/httpx /tmp/bench/httpx
+python benchmarks/compare_grep.py --repo /tmp/bench/httpx --out bench-results/httpx.md
+```
+
+**Results: pending local execution.** No numbers have been recorded yet.
+
+| Repository | Cold index | DB size | p50 citegrep / rg / git grep | Top-5 hits citegrep / rg | Tokens per query citegrep / rg / rg -C 5 |
+|---|---|---|---|---|---|
+| httpx (Python) | pending | pending | pending | pending | pending |
+| infra/config repo (multi-language) | pending | pending | pending | pending | pending |
+
+## When to Use citegrep — and When Not To
+
+### Use citegrep when:
+
+- **You want ranked, token-capped code search for LLMs without an embedding stack.**
+  You get BM25 relevance ranking, Python AST symbol extraction, trigram substring
+  fallback, line numbers, and a hard 2,400-token response cap using only Python
+  and SQLite—no vector database, no GPU, no embedding API keys.
+- **You need to search across multiple repositories with commit provenance.**
+  Every match carries (repo, path, branch, commit SHA, line range), making it
+  straightforward for an agent or reviewer to verify which revision a snippet
+  came from.
+- **You want to expose repositories to chat UIs (like Open WebUI) or sandboxed agents safely.**
+  The server opens a pre-filtered SQLite snapshot strictly read-only (`mode=ro`),
+  runs zero subprocesses, and never needs filesystem access to your live working
+  trees or `.git` directories.
+- **You look up exact identifiers, dotted methods, or hyphenated filenames.**
+  Unlike embedding search—which blurs `deploy_trees_sync_ff` into loosely related
+  prose—`unicode61` with `_-.` kept inside tokens matches exact symbols cleanly.
+
+### Do NOT use citegrep when:
+
+- **You are actively editing a single local repository in Claude Code, Codex, or your terminal.**
+  Built-in ripgrep (`rg`) and `git grep` are already fast, zero-setup, and always
+  reflect uncommitted edits on disk with zero indexing lag.
+- **You need arbitrary regular expressions or exhaustive caller lists.**
+  FTS5 is not a regex engine, and citegrep intentionally truncates output at a
+  token budget. If you need every occurrence of `foo_bar` before a refactor, use
+  `rg` or an LSP (go-to-references).
+- **You need true semantic / conceptual search across different vocabularies.**
+  Searching "retry backoff" will not match a file that only uses "exponential
+  sleep loop"—if you genuinely need synonym/intent matching across prose or
+  unfamiliar codebases, you want embeddings.
+- **You have a 100,000+ file monorepo with constant per-second churn.**
+  citegrep rebuilds its SQLite snapshot per sync; for massive monorepos with
+  sub-second freshness requirements, use Zoekt, Sourcegraph, or a
+  language-server index.
+
+## Development
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The suite uses only the standard library and real SQLite FTS5, and runs offline.
+The Git provenance tests need a `git` binary and are skipped without one. CI
+runs it on Python 3.11, 3.12 and 3.13.
+
+## License
+
+To be decided before the first tagged release.

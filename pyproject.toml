@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "citegrep"
+version = "0.1.0"
+description = "Read-only, commit-cited, token-budgeted code search over SQLite FTS5, served over CLI, MCP and OpenAPI."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["code-search", "mcp", "sqlite", "fts5", "llm", "openapi"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development",
+    "Topic :: Text Processing :: Indexing",
+]
+
+[project.scripts]
+citegrep = "citegrep.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

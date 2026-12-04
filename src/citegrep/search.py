@@ -1,0 +1,644 @@
+"""Shared search core used identically by the CLI, HTTP ``/repo_search`` and
+MCP ``tools/call``.
+
+The serving side is read-only by construction: the database is opened with
+the SQLite URI flag ``mode=ro`` (plus ``PRAGMA query_only``), every value
+reaches SQL as a bound parameter, and this module imports nothing that can
+spawn a process.
+
+Ranking tiers, in order (duplicates removed, first tier wins):
+
+1. ``symbol``  exact, ``Class.<query>`` suffix, or prefix symbol matches
+   (one batched JOIN query),
+2. ``content`` BM25-ranked FTS5 matches on chunk content,
+3. ``trigram`` substring matches from the trigram table, used when tiers 1-2
+   found nothing, or to fill up a filtered search,
+4. ``path``    path-substring matches, bounded to ``PATH_MATCH_LIMIT`` files,
+   so generic words such as ``src`` cannot drown out real hits.
+
+Token budgets use ``CHARS_PER_TOKEN = 3`` (``chars/3``), which tracks the
+cl100k tokenizer closely on real code.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import math
+import os
+import re
+import sqlite3
+from urllib.parse import quote
+from typing import Any, Mapping
+
+from citegrep import SCHEMA_VERSION, __version__
+
+CHARS_PER_TOKEN = 3
+ESTIMATOR = "chars/%d" % CHARS_PER_TOKEN
+DEFAULT_LIMIT = 10
+MAX_LIMIT = 50
+MAX_QUERY_LEN = 512
+MAX_FILTER_LEN = 512
+SNIPPET_TOKENS_DEFAULT = 150
+SNIPPET_TOKENS_MAX = 500
+RESPONSE_TOKENS_BUDGET = 2400
+PATH_MATCH_LIMIT = 20
+TRIGRAM_PREFETCH = 500
+FOCUS_CONTEXT_LINES = 2
+
+_FTS_KEYWORDS = {"and", "or", "not", "near"}
+
+
+class SearchError(Exception):
+    """Base class; ``status`` is the HTTP status the error maps to."""
+
+    status = 400
+
+
+class ValidationError(SearchError):
+    """A request parameter is missing or out of range."""
+
+
+class InvalidQueryError(SearchError):
+    """The query cannot be turned into any valid FTS5 expression."""
+
+
+class IndexUnavailableError(SearchError):
+    """The index database is missing, unreadable or of the wrong schema."""
+
+    status = 500
+
+
+class SearchParams:
+    """Validated search parameters (a plain class: importing dataclasses
+    would add measurable start-up time to every CLI query)."""
+
+    __slots__ = ("query", "limit", "max_snippet_tokens", "repo", "extension", "path_glob")
+
+    def __init__(
+        self,
+        query: str,
+        limit: int = DEFAULT_LIMIT,
+        max_snippet_tokens: int = SNIPPET_TOKENS_DEFAULT,
+        repo: str | None = None,
+        extension: str | None = None,
+        path_glob: str | None = None,
+    ) -> None:
+        self.query = query
+        self.limit = limit
+        self.max_snippet_tokens = max_snippet_tokens
+        self.repo = repo
+        self.extension = extension
+        self.path_glob = path_glob
+
+    def __repr__(self) -> str:
+        return "SearchParams(%s)" % ", ".join("%s=%r" % (k, getattr(self, k)) for k in self.__slots__)
+
+    @property
+    def has_filters(self) -> bool:
+        return bool(self.repo or self.extension or self.path_glob)
+
+
+# --------------------------------------------------------------------------
+# Validation
+# --------------------------------------------------------------------------
+
+
+def estimate_tokens(text: str) -> int:
+    return math.ceil(len(text) / CHARS_PER_TOKEN)
+
+
+def _int_param(raw: Any, name: str, default: int, maximum: int) -> int:
+    if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+        return default
+    if isinstance(raw, bool):
+        raise ValidationError("%s must be an integer" % name)
+    if isinstance(raw, int):
+        value = raw
+    elif isinstance(raw, float) and raw.is_integer():
+        value = int(raw)
+    elif isinstance(raw, str) and re.fullmatch(r"\s*[+-]?\d{1,9}\s*", raw):
+        value = int(raw)
+    else:
+        raise ValidationError("%s must be an integer" % name)
+    if value < 1:
+        raise ValidationError("%s must be between 1 and %d (got %d)" % (name, maximum, value))
+    return min(value, maximum)
+
+
+def _str_param(raw: Any, name: str) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValidationError("%s must be a string" % name)
+    raw = raw.strip()
+    if not raw:
+        return None
+    if len(raw) > MAX_FILTER_LEN:
+        raise ValidationError("%s too long (max %d chars)" % (name, MAX_FILTER_LEN))
+    return raw
+
+
+def validate_params(raw: Mapping[str, Any]) -> SearchParams:
+    """Validate untrusted parameters from any transport."""
+    if not isinstance(raw, Mapping):
+        raise ValidationError("parameters must be an object")
+    query = raw.get("query")
+    if isinstance(query, (int, float)) and not isinstance(query, bool):
+        query = str(query)
+    if not isinstance(query, str) or not query.strip():
+        raise ValidationError("missing required parameter: query")
+    query = query.strip()
+    if len(query) > MAX_QUERY_LEN:
+        raise ValidationError("query too long (max %d chars)" % MAX_QUERY_LEN)
+    extension = _str_param(raw.get("extension"), "extension")
+    if extension is not None:
+        extension = extension.lstrip(".").lower() or None
+    return SearchParams(
+        query=query,
+        limit=_int_param(raw.get("limit"), "limit", DEFAULT_LIMIT, MAX_LIMIT),
+        max_snippet_tokens=_int_param(
+            raw.get("max_snippet_tokens"),
+            "max_snippet_tokens",
+            SNIPPET_TOKENS_DEFAULT,
+            SNIPPET_TOKENS_MAX,
+        ),
+        repo=_str_param(raw.get("repo"), "repo"),
+        extension=extension,
+        path_glob=_str_param(raw.get("path_glob"), "path_glob"),
+    )
+
+
+# --------------------------------------------------------------------------
+# Read-only database access
+# --------------------------------------------------------------------------
+
+
+def readonly_uri(db_path: str) -> str:
+    """``file:`` URI with ``mode=ro``; the path is percent-encoded so names
+    containing ``?``, ``#`` or ``%`` cannot inject URI parameters."""
+    return "file:%s?mode=ro" % quote(os.path.abspath(db_path))
+
+
+def _glob(pattern: str, path: str) -> int:
+    return 1 if fnmatch.fnmatchcase(path, pattern) else 0
+
+
+def open_readonly(db_path: str) -> sqlite3.Connection:
+    """Open the index strictly read-only and check its schema version."""
+    if not os.path.isfile(db_path):
+        raise IndexUnavailableError("index database not found; run `citegrep index` first")
+    try:
+        conn = sqlite3.connect(readonly_uri(db_path), uri=True, check_same_thread=False)
+        conn.execute("PRAGMA query_only = ON")
+        row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    except sqlite3.Error as exc:
+        raise IndexUnavailableError("index database unreadable: %s" % exc) from exc
+    if row is None or row[0] != str(SCHEMA_VERSION):
+        conn.close()
+        raise IndexUnavailableError(
+            "index schema %s is not supported (expected %d); rebuild with `citegrep index --force`"
+            % (row[0] if row else "unknown", SCHEMA_VERSION)
+        )
+    conn.create_function("citegrep_glob", 2, _glob, deterministic=True)
+    return conn
+
+
+def read_meta(conn: sqlite3.Connection) -> dict:
+    meta = {}
+    for key, value in conn.execute("SELECT key, value FROM meta"):
+        if key in ("repos", "settings"):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                pass
+        meta[key] = value
+    return meta
+
+
+# --------------------------------------------------------------------------
+# Query building
+# --------------------------------------------------------------------------
+
+
+def _like_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _filters(params: SearchParams, repo_col: str, path_col: str) -> tuple[str, list]:
+    clauses, args = [], []
+    if params.repo:
+        clauses.append("%s = ?" % repo_col)
+        args.append(params.repo)
+    if params.extension:
+        clauses.append("lower(%s) LIKE ? ESCAPE '\\'" % path_col)
+        args.append("%." + _like_escape(params.extension))
+    if params.path_glob:
+        clauses.append("citegrep_glob(?, %s)" % path_col)
+        args.append(params.path_glob)
+    return "".join(" AND " + c for c in clauses), args
+
+
+def fts_query_forms(query: str) -> list[str]:
+    """The three FTS5 forms tried in order, each scoped to the ``content``
+    column so repo/path/branch/commit metadata never produce matches.
+
+    1. the raw query (FTS5 syntax: phrases, OR, NOT, prefix ``*``),
+    2. one quoted phrase, for dotted/colon tokens like ``RepoIndex.query``,
+    3. ``"t1" AND "t2"`` over ``[A-Za-z0-9_]+`` runs, minus bare operators.
+    """
+    forms = ["content : (%s)" % query, 'content : ("%s")' % query.replace('"', '""')]
+    tokens = [t for t in re.findall(r"[A-Za-z0-9_]+", query) if t.lower() not in _FTS_KEYWORDS]
+    if tokens:
+        forms.append("content : (%s)" % " AND ".join('"%s"' % t for t in tokens))
+    return forms
+
+
+def _meta_term(query: str) -> str:
+    """The query as a literal for symbol/path matching: surrounding quotes
+    and a trailing prefix ``*`` removed, lower-cased."""
+    term = query.strip()
+    if len(term) >= 2 and term[0] == term[-1] == '"':
+        term = term[1:-1]
+    return term.rstrip("*").strip().lower()
+
+
+def _focus_terms(query: str) -> list[str]:
+    terms = [
+        t.lower()
+        for t in re.findall(r"\w[\w.\-]*\w|\w", query)
+        if t.lower() not in _FTS_KEYWORDS
+    ]
+    return sorted(set(terms), key=len, reverse=True)
+
+
+_CHUNK_COLS = (
+    "c.id, c.repo, c.path, f.branch, f.revision, f.content, "
+    "c.kind, c.symbol, c.start_line, c.end_line, c.bytes"
+)
+
+
+def _row_to_hit(row: tuple, match: str, score: float | None = None) -> dict:
+    return {
+        "id": row[0],
+        "repo": row[1],
+        "path": row[2],
+        "branch": row[3],
+        "commit": row[4],
+        "content": row[5],
+        "kind": row[6],
+        "symbol": row[7],
+        "start_line": row[8],
+        "end_line": row[9],
+        "bytes": row[10],
+        "match": match,
+        "score": score,
+    }
+
+
+def _symbol_hits(conn, params: SearchParams, term: str) -> list[dict]:
+    fsql, fargs = _filters(params, "c.repo", "c.path")
+    esc = _like_escape(term)
+    suffix, prefix = "%." + esc, esc + "%"
+    sql = (
+        "SELECT %s, CASE WHEN lower(c.symbol) = ? THEN 0 "
+        "WHEN lower(c.symbol) LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END AS tier "
+        "FROM chunks AS c JOIN fts AS f ON f.rowid = c.id "
+        "WHERE c.symbol <> '' AND (lower(c.symbol) = ? "
+        "OR lower(c.symbol) LIKE ? ESCAPE '\\' OR lower(c.symbol) LIKE ? ESCAPE '\\')%s "
+        "ORDER BY tier, length(c.symbol), c.repo, c.path, c.start_line LIMIT ?"
+    ) % (_CHUNK_COLS, fsql)
+    rows = conn.execute(sql, [term, suffix, term, suffix, prefix, *fargs, params.limit]).fetchall()
+    return [_row_to_hit(r, "symbol") for r in rows]
+
+
+def _content_hits(conn, params: SearchParams, limit: int) -> list[dict]:
+    fsql, fargs = _filters(params, "repo", "path")
+    sql = (
+        "SELECT h.rowid, h.repo, h.path, h.branch, h.revision, h.content, "
+        "c.kind, c.symbol, c.start_line, c.end_line, c.bytes, h.rank "
+        "FROM (SELECT rowid, repo, path, branch, revision, content, rank FROM fts "
+        "WHERE fts MATCH ?%s ORDER BY rank LIMIT ?) AS h "
+        "JOIN chunks AS c ON c.id = h.rowid ORDER BY h.rank"
+    ) % fsql
+    for form in fts_query_forms(params.query):
+        try:
+            rows = conn.execute(sql, [form, *fargs, limit]).fetchall()
+        except sqlite3.OperationalError:
+            continue
+        return [_row_to_hit(r, "content", round(-r[11], 4)) for r in rows]
+    raise InvalidQueryError(
+        "invalid query %r: not valid FTS5 syntax and no searchable terms after cleanup"
+        % params.query
+    )
+
+
+def _trigram_hits(conn, params: SearchParams, term: str, limit: int) -> list[dict]:
+    phrase = '"%s"' % term.replace('"', '""')
+    try:
+        ids = [
+            r[0]
+            for r in conn.execute(
+                "SELECT rowid FROM fts_symbols WHERE fts_symbols MATCH ? ORDER BY rank LIMIT ?",
+                (phrase, TRIGRAM_PREFETCH),
+            )
+        ]
+    except sqlite3.OperationalError:
+        return []
+    if not ids:
+        return []
+    fsql, fargs = _filters(params, "c.repo", "c.path")
+    sql = "SELECT %s FROM chunks AS c JOIN fts AS f ON f.rowid = c.id WHERE c.id IN (%s)%s" % (
+        _CHUNK_COLS,
+        ",".join("?" * len(ids)),
+        fsql,
+    )
+    order = {rowid: i for i, rowid in enumerate(ids)}
+    rows = sorted(conn.execute(sql, [*ids, *fargs]).fetchall(), key=lambda r: order[r[0]])
+    return [_row_to_hit(r, "trigram") for r in rows[:limit]]
+
+
+def _path_hits(conn, params: SearchParams, term: str) -> list[dict]:
+    fsql, fargs = _filters(params, "repo", "path")
+    sql = (
+        "SELECT %s FROM chunks AS c JOIN fts AS f ON f.rowid = c.id "
+        "WHERE c.id IN (SELECT min(id) FROM chunks "
+        "WHERE lower(path) LIKE ? ESCAPE '\\'%s "
+        "GROUP BY repo, path ORDER BY length(path), path LIMIT ?) "
+        "ORDER BY length(c.path), c.path, c.repo"
+    ) % (_CHUNK_COLS, fsql)
+    rows = conn.execute(sql, ["%" + _like_escape(term) + "%", *fargs, PATH_MATCH_LIMIT]).fetchall()
+    return [_row_to_hit(r, "path") for r in rows]
+
+
+# --------------------------------------------------------------------------
+# Snippets and budgets
+# --------------------------------------------------------------------------
+
+
+def _marker(line_no: int) -> str:
+    return "%5d| …" % line_no
+
+
+def _render(lines: list[str], start_line: int, begin: int, max_chars: int) -> tuple[str, bool, int]:
+    out: list[str] = []
+    if begin > 0:
+        out.append(_marker(start_line))
+    used = sum(len(x) + 1 for x in out)
+    i = begin
+    n = len(lines)
+    while i < n:
+        line = "%5d| %s" % (start_line + i, lines[i])
+        reserve = len(_marker(start_line + i + 1)) + 1 if i + 1 < n else 0
+        if used + len(line) + 1 + reserve - 1 > max_chars:
+            break
+        out.append(line)
+        used += len(line) + 1
+        i += 1
+    truncated = i < n
+    if truncated:
+        if i == begin:
+            prefix = "%5d| " % (start_line + i)
+            room = max_chars - used - len(prefix) - 1
+            out.append(prefix + lines[i][:room] + "…" if room > 0 else _marker(start_line + i))
+        else:
+            out.append(_marker(start_line + i))
+    return "\n".join(out), truncated, i
+
+
+def numbered_snippet(
+    content: str, start_line: int, max_chars: int, focus_terms: list[str] | None = None
+) -> tuple[str, bool]:
+    """Line-numbered (``%5d| text``) snippet of at most ``max_chars``,
+    truncated on whole lines with a trailing ``…`` line. When the first line
+    mentioning a focus term would be cut off, the snippet starts just above
+    that line instead (a leading ``…`` line marks the skipped head)."""
+    lines = content.split("\n")
+    snippet, truncated, shown_until = _render(lines, start_line, 0, max_chars)
+    if truncated and focus_terms:
+        focus = next(
+            (i for i, line in enumerate(lines) if any(t in line.lower() for t in focus_terms)),
+            None,
+        )
+        if focus is not None and focus > 0 and focus >= shown_until:
+            begin = max(1, focus - FOCUS_CONTEXT_LINES)
+            snippet, truncated, _ = _render(lines, start_line, begin, max_chars)
+            truncated = True
+    return snippet, truncated
+
+
+def citation_header(hit: Mapping[str, Any]) -> str:
+    what = hit["kind"] + (" " + hit["symbol"] if hit.get("symbol") else "")
+    return "== %s:%s:%d-%d | %s | %s@%s | %s ==" % (
+        hit["repo"],
+        hit["path"],
+        hit["start_line"],
+        hit["end_line"],
+        what,
+        hit["branch"],
+        hit["commit"][:12],
+        hit["match"],
+    )
+
+
+# --------------------------------------------------------------------------
+# Search
+# --------------------------------------------------------------------------
+
+
+def search(conn: sqlite3.Connection, params: SearchParams) -> dict:
+    """Run the ranked search on an open read-only connection."""
+    if not re.search(r"\w", params.query):
+        raise InvalidQueryError("query %r has no searchable terms" % params.query)
+    meta = read_meta(conn)
+    term = _meta_term(params.query)
+    single_token = bool(term) and not re.search(r"\s", term)
+
+    hits: list[dict] = []
+    seen: set[int] = set()
+
+    def take(batch: list[dict]) -> None:
+        for hit in batch:
+            if hit["id"] not in seen:
+                seen.add(hit["id"])
+                hits.append(hit)
+
+    if single_token and len(term) >= 2:
+        take(_symbol_hits(conn, params, term))
+    take(_content_hits(conn, params, params.limit + len(hits)))
+    primary = len(hits)
+    trigram_ok = single_token and len(term) >= 3
+    if trigram_ok and (primary == 0 or (params.has_filters and primary < params.limit)):
+        take(_trigram_hits(conn, params, term, params.limit))
+    if single_token and len(term) >= 2 and len(hits) < params.limit:
+        take(_path_hits(conn, params, term))
+
+    focus = _focus_terms(params.query)
+    if term and term not in focus:
+        focus.append(term)
+    max_chars = params.max_snippet_tokens * CHARS_PER_TOKEN
+    results = []
+    response_tokens = 0
+    truncated = False
+    for hit in hits[: params.limit]:
+        snippet, snip_truncated = numbered_snippet(
+            hit["content"],
+            hit["start_line"],
+            max_chars,
+            None if hit["match"] == "symbol" else focus,
+        )
+        cost = estimate_tokens(citation_header(hit) + "\n" + snippet + "\n")
+        if response_tokens + cost > RESPONSE_TOKENS_BUDGET:
+            truncated = True
+            break
+        response_tokens += cost
+        results.append(
+            {
+                "repo": hit["repo"],
+                "path": hit["path"],
+                "branch": hit["branch"],
+                "commit": hit["commit"],
+                "kind": hit["kind"],
+                "symbol": hit["symbol"],
+                "start_line": hit["start_line"],
+                "end_line": hit["end_line"],
+                "match": hit["match"],
+                "score": hit["score"],
+                "snippet": snippet,
+                "snippet_truncated": snip_truncated,
+                "tokens": estimate_tokens(snippet),
+                "bytes": hit["bytes"],
+            }
+        )
+
+    return {
+        "query": params.query,
+        "limit": params.limit,
+        "max_snippet_tokens": params.max_snippet_tokens,
+        "filters": {
+            "repo": params.repo,
+            "extension": params.extension,
+            "path_glob": params.path_glob,
+        },
+        "index": {
+            "schema_version": int(meta.get("schema_version", SCHEMA_VERSION)),
+            "built_at": meta.get("built_at"),
+        },
+        "total": len(results),
+        "truncated": truncated,
+        "budget": {
+            "per_result_tokens": params.max_snippet_tokens,
+            "per_result_max_tokens": SNIPPET_TOKENS_MAX,
+            "response_tokens": response_tokens,
+            "response_tokens_budget": RESPONSE_TOKENS_BUDGET,
+            "chars_per_token": CHARS_PER_TOKEN,
+            "estimator": ESTIMATOR,
+        },
+        "results": results,
+    }
+
+
+def run_search(db_path: str, raw_params: Mapping[str, Any]) -> tuple[int, dict]:
+    """Validate, search and map errors to an HTTP-style status code. This is
+    the single entry point behind every transport."""
+    try:
+        params = validate_params(raw_params)
+        conn = open_readonly(db_path)
+        try:
+            return 200, search(conn, params)
+        finally:
+            conn.close()
+    except SearchError as exc:
+        return exc.status, {"error": str(exc)}
+    except sqlite3.Error as exc:
+        return 500, {"error": "index read failed: %s" % exc}
+
+
+# --------------------------------------------------------------------------
+# Status
+# --------------------------------------------------------------------------
+
+_PUBLIC_STATUS_KEYS = ("status", "ok", "ran_at", "built_at", "fail_count", "reason")
+
+
+def read_status_file(status_path: str | None) -> dict | None:
+    """The indexer's last-run summary, reduced to non-sensitive fields."""
+    if not status_path:
+        return None
+    try:
+        with open(status_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return {"error": "status file unreadable"}
+    if not isinstance(data, dict):
+        return {"error": "status file malformed"}
+    return {k: data[k] for k in _PUBLIC_STATUS_KEYS if k in data}
+
+
+def index_status(db_path: str, status_path: str | None = None) -> dict:
+    conn = open_readonly(db_path)
+    try:
+        meta = read_meta(conn)
+        chunk_count = conn.execute("SELECT count(*) FROM chunks").fetchone()[0]
+    finally:
+        conn.close()
+    repos = meta.get("repos") if isinstance(meta.get("repos"), list) else []
+    return {
+        "service": "citegrep",
+        "version": __version__,
+        "schema_version": int(meta.get("schema_version", 0)),
+        "built_with": meta.get("citegrep_version"),
+        "built_at": meta.get("built_at"),
+        "chunk_count": chunk_count,
+        "file_count": int(meta.get("file_count", 0)),
+        "total_bytes": int(meta.get("total_bytes", 0)),
+        "repos": repos,
+        "estimator": ESTIMATOR,
+        "last_run": read_status_file(status_path),
+    }
+
+
+# --------------------------------------------------------------------------
+# Text formatting (CLI and MCP)
+# --------------------------------------------------------------------------
+
+
+def format_results(payload: Mapping[str, Any]) -> str:
+    results = payload.get("results") or []
+    filters = payload.get("filters") or {}
+    if not results:
+        return "repo_search %s: no matches (repo=%s, extension=%s, path_glob=%s)" % (
+            json.dumps(payload.get("query"), ensure_ascii=False),
+            filters.get("repo") or "-",
+            filters.get("extension") or "-",
+            filters.get("path_glob") or "-",
+        )
+    budget = payload.get("budget") or {}
+    lines = [
+        "repo_search %s: %d result(s), ~%d tokens (%s estimate, budget %d), index built %s"
+        % (
+            json.dumps(payload.get("query"), ensure_ascii=False),
+            len(results),
+            budget.get("response_tokens", 0),
+            ESTIMATOR,
+            RESPONSE_TOKENS_BUDGET,
+            (payload.get("index") or {}).get("built_at") or "unknown",
+        )
+    ]
+    for result in results:
+        lines.append("")
+        lines.append(citation_header(result))
+        lines.append(result["snippet"])
+    if payload.get("truncated"):
+        lines.append("")
+        lines.append(
+            "[truncated: the %d-token response budget was reached; narrow the query "
+            "or add repo/extension/path_glob filters]" % RESPONSE_TOKENS_BUDGET
+        )
+    return "\n".join(lines)
+
+
+def format_error(code: int, payload: Mapping[str, Any]) -> str:
+    return "repo_search error (%d): %s" % (code, payload.get("error", "unknown error"))

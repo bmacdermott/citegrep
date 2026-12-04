@@ -1,0 +1,33 @@
+{
+  "repo": "encode/httpx",
+  "ref": "0.28.1",
+  "note": "Expectations are checked against the clone on disk; a query whose 'contains' text is not found is reported as n/a rather than scored.",
+  "queries": [
+    {"category": "symbol", "query": "HTTPTransport", "rg_pattern": "class HTTPTransport",
+     "expect": {"path": "httpx/_transports/default.py", "contains": "class HTTPTransport"}},
+    {"category": "symbol", "query": "DigestAuth", "rg_pattern": "class DigestAuth",
+     "expect": {"path": "httpx/_auth.py", "contains": "class DigestAuth"}},
+    {"category": "symbol", "query": "QueryParams", "rg_pattern": "class QueryParams",
+     "expect": {"path": "httpx/_urls.py", "contains": "class QueryParams"}},
+    {"category": "symbol", "query": "HTTPStatusError", "rg_pattern": "class HTTPStatusError",
+     "expect": {"path": "httpx/_exceptions.py", "contains": "class HTTPStatusError"}},
+
+    {"category": "dotted", "query": "Response.raise_for_status", "rg_pattern": "def raise_for_status",
+     "expect": {"path": "httpx/_models.py", "contains": "def raise_for_status"}},
+    {"category": "dotted", "query": "Client.send", "rg_pattern": "def send",
+     "expect": {"path": "httpx/_client.py", "contains": "def send"}},
+    {"category": "dotted", "query": "URL.copy_with", "rg_pattern": "def copy_with",
+     "expect": {"path": "httpx/_urls.py", "contains": "def copy_with"}},
+    {"category": "dotted", "query": "AsyncClient.stream", "rg_pattern": "def stream",
+     "expect": {"path": "httpx/_client.py", "contains": "async def stream"}},
+
+    {"category": "concept", "query": "redirect location header", "rg_pattern": "redirect",
+     "expect": {"path": "httpx/_client.py", "contains": "def _redirect_url"}},
+    {"category": "concept", "query": "basic auth header", "rg_pattern": "Basic",
+     "expect": {"path": "httpx/_auth.py", "contains": "class BasicAuth"}},
+    {"category": "concept", "query": "gzip decoder", "rg_pattern": "gzip",
+     "expect": {"path": "httpx/_decoders.py", "contains": "class GZipDecoder"}},
+    {"category": "concept", "query": "multipart boundary", "rg_pattern": "boundary",
+     "expect": {"path": "httpx/_multipart.py", "contains": "boundary"}}
+  ]
+}
