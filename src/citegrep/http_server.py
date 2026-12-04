@@ -180,7 +180,7 @@ def build_openapi(server_url: str | None = None) -> dict:
             "symbol": {"type": "string"},
             "start_line": {"type": "integer"},
             "end_line": {"type": "integer"},
-            "match": {"type": "string", "enum": ["symbol", "content", "trigram", "path"]},
+            "match": {"type": "string", "enum": ["symbol", "content", "partial", "trigram", "path"]},
             "score": _nullable({"type": "number"}),
             "snippet": {"type": "string"},
             "snippet_truncated": {"type": "boolean"},

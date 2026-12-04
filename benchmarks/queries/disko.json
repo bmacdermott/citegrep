@@ -1,0 +1,106 @@
+{
+ "repo": "nix-community/disko",
+ "ref": "b4b178f363e2e301a6137d734414b1c0182690aa",
+ "note": "Queries drafted before inspecting the code; only expect paths/strings were checked afterwards. makeDiskImages dropped: not present in this revision. Clone, then `git checkout` this commit (depth >1 may be needed).",
+ "queries": [
+  {
+   "category": "symbol",
+   "query": "keyFile",
+   "rg_pattern": "keyFile",
+   "expect": {
+    "path": "lib/types/luks.nix",
+    "contains": "keyFile"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "mountOptions",
+   "rg_pattern": "mountOptions",
+   "expect": {
+    "path": "lib/types/filesystem.nix",
+    "contains": "mountOptions"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "subvolumes",
+   "rg_pattern": "subvolumes",
+   "expect": {
+    "path": "lib/types/btrfs.nix",
+    "contains": "subvolumes"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "zfs pool create",
+   "rg_pattern": "zpool",
+   "expect": {
+    "path": "lib/types/zpool.nix",
+    "contains": "zpool create"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "gpt partition table",
+   "rg_pattern": "sgdisk",
+   "expect": {
+    "path": "lib/types/gpt.nix",
+    "contains": "sgdisk"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "mdadm raid array",
+   "rg_pattern": "mdadm",
+   "expect": {
+    "path": "lib/types/mdadm.nix",
+    "contains": "mdadm --create"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "swap partition",
+   "rg_pattern": "mkswap",
+   "expect": {
+    "path": "lib/types/swap.nix",
+    "contains": "mkswap"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "tmpfs mount",
+   "rg_pattern": "tmpfs",
+   "expect": {
+    "path": "lib/types/nodev.nix",
+    "contains": "fsType"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "lvm volume group",
+   "rg_pattern": "vgcreate",
+   "expect": {
+    "path": "lib/types/lvm_vg.nix",
+    "contains": "vgcreate"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "luks encryption password",
+   "rg_pattern": "password",
+   "expect": {
+    "path": "lib/types/luks.nix",
+    "contains": "passwordFile"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "install disko to disk",
+   "rg_pattern": "disko-install",
+   "expect": {
+    "path": "disko-install",
+    "contains": "disko-install"
+   }
+  }
+ ]
+}

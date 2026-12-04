@@ -1,0 +1,115 @@
+{
+ "repo": "charmbracelet/bubbletea",
+ "ref": "dd5ffc3f8966e8e8becb83c9316302b2ba3a5507",
+ "note": "Held-out set: written before cloning or running citegrep. Clone, then `git checkout` this commit (depth >1 may be needed).",
+ "queries": [
+  {
+   "category": "symbol",
+   "query": "Program",
+   "rg_pattern": "type Program struct",
+   "expect": {
+    "path": "tea.go",
+    "contains": "type Program struct"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "NewProgram",
+   "rg_pattern": "func NewProgram",
+   "expect": {
+    "path": "tea.go",
+    "contains": "func NewProgram"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "Model",
+   "rg_pattern": "type Model interface",
+   "expect": {
+    "path": "tea.go",
+    "contains": "type Model interface"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "Batch",
+   "rg_pattern": "func Batch",
+   "expect": {
+    "path": "commands.go",
+    "contains": "func Batch"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "Tick",
+   "rg_pattern": "func Tick",
+   "expect": {
+    "path": "commands.go",
+    "contains": "func Tick"
+   }
+  },
+  {
+   "category": "dotted",
+   "query": "Program.Run",
+   "rg_pattern": "func (p *Program) Run",
+   "expect": {
+    "path": "tea.go",
+    "contains": "func (p *Program) Run"
+   }
+  },
+  {
+   "category": "dotted",
+   "query": "Program.Send",
+   "rg_pattern": "func (p *Program) Send",
+   "expect": {
+    "path": "tea.go",
+    "contains": "func (p *Program) Send"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "window size message",
+   "rg_pattern": "WindowSizeMsg",
+   "expect": {
+    "path": "screen.go",
+    "contains": "type WindowSizeMsg struct"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "alt screen",
+   "rg_pattern": "AltScreen",
+   "expect": {
+    "path": "cursed_renderer.go",
+    "contains": "func enterAltScreen"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "key press message",
+   "rg_pattern": "KeyMsg",
+   "expect": {
+    "path": "key.go",
+    "contains": "type KeyMsg"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "mouse event",
+   "rg_pattern": "MouseMsg",
+   "expect": {
+    "path": "mouse.go",
+    "contains": "type MouseMsg"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "quit program",
+   "rg_pattern": "Quit",
+   "expect": {
+    "path": "tea.go",
+    "contains": "func Quit"
+   }
+  }
+ ]
+}

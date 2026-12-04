@@ -1,0 +1,115 @@
+{
+ "repo": "expressjs/express",
+ "ref": "4.21.2",
+ "note": "Queries drafted before inspecting the code; only expect paths/strings were checked afterwards.",
+ "queries": [
+  {
+   "category": "symbol",
+   "query": "compileETag",
+   "rg_pattern": "compileETag = function",
+   "expect": {
+    "path": "lib/utils.js",
+    "contains": "exports.compileETag = function"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "compileQueryParser",
+   "rg_pattern": "compileQueryParser = function",
+   "expect": {
+    "path": "lib/utils.js",
+    "contains": "exports.compileQueryParser = function"
+   }
+  },
+  {
+   "category": "dotted",
+   "query": "res.sendFile",
+   "rg_pattern": "res.sendFile = function",
+   "expect": {
+    "path": "lib/response.js",
+    "contains": "res.sendFile = function sendFile"
+   }
+  },
+  {
+   "category": "dotted",
+   "query": "app.listen",
+   "rg_pattern": "app.listen = function",
+   "expect": {
+    "path": "lib/application.js",
+    "contains": "app.listen = function listen"
+   }
+  },
+  {
+   "category": "dotted",
+   "query": "res.redirect",
+   "rg_pattern": "res.redirect = function",
+   "expect": {
+    "path": "lib/response.js",
+    "contains": "res.redirect = function redirect"
+   }
+  },
+  {
+   "category": "dotted",
+   "query": "req.acceptsLanguages",
+   "rg_pattern": "req.acceptsLanguages = function",
+   "expect": {
+    "path": "lib/request.js",
+    "contains": "req.acceptsLanguages = function"
+   }
+  },
+  {
+   "category": "dotted",
+   "query": "View.prototype.lookup",
+   "rg_pattern": "View.prototype.lookup = function",
+   "expect": {
+    "path": "lib/view.js",
+    "contains": "View.prototype.lookup = function lookup"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "trust proxy setting",
+   "rg_pattern": "trust proxy",
+   "expect": {
+    "path": "lib/application.js",
+    "contains": "case 'trust proxy':"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "router param callback",
+   "rg_pattern": "param",
+   "expect": {
+    "path": "lib/router/index.js",
+    "contains": "proto.param = function param"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "content negotiation format",
+   "rg_pattern": "format",
+   "expect": {
+    "path": "lib/response.js",
+    "contains": "res.format = function"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "jsonp callback name",
+   "rg_pattern": "jsonp",
+   "expect": {
+    "path": "lib/response.js",
+    "contains": "res.jsonp = function jsonp"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "static file middleware",
+   "rg_pattern": "static",
+   "expect": {
+    "path": "lib/express.js",
+    "contains": "exports.static ="
+   }
+  }
+ ]
+}

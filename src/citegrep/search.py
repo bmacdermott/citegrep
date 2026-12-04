@@ -9,8 +9,12 @@ spawn a process.
 Ranking tiers, in order (duplicates removed, first tier wins):
 
 1. ``symbol``  exact, ``Class.<query>`` method-name, or prefix symbol
-   matches (indexed lookups on ``symbol_lower`` / ``symbol_tail``),
-2. ``content`` BM25-ranked FTS5 matches on chunk content,
+   matches (indexed lookups on ``symbols.symbol_lower`` / ``symbol_tail``;
+   Python names from ``ast``, Go/JS/TS/Nix/shell names from
+   :mod:`citegrep.defs`),
+2. ``content`` BM25-ranked FTS5 matches on chunk content and identifier
+   terms, with tests/examples/docs/changelogs weighted by ``AUX_WEIGHT``;
+   ``partial`` when only an any-word fallback matched,
 3. ``trigram`` substring matches from the trigram table, used when tiers 1-2
    found nothing, or to fill up a filtered search,
 4. ``path``    path-substring matches, bounded to ``PATH_MATCH_LIMIT`` files,
@@ -43,6 +47,11 @@ SNIPPET_TOKENS_DEFAULT = 150
 SNIPPET_TOKENS_MAX = 500
 RESPONSE_TOKENS_BUDGET = 2400
 PATH_MATCH_LIMIT = 20
+# Tests, examples, docs, benchmarks and changelogs (``chunks.aux``) keep this
+# share of their BM25 score, so source files win ties without hiding the rest.
+AUX_WEIGHT = 0.5
+CONTENT_PREFETCH_FACTOR = 3
+CONTENT_PREFETCH_MIN = 30
 TRIGRAM_PREFETCH = 500
 FOCUS_CONTEXT_LINES = 2
 
@@ -314,53 +323,95 @@ _PREFIX_END = "\U0010ffff"
 def _symbol_hits(conn, params: SearchParams, term: str) -> list[dict]:
     """Exact, method-name and prefix symbol matches, in that order.
 
-    Each step is one indexed lookup on ``chunks.symbol_lower`` or
-    ``chunks.symbol_tail`` (equality or a ``>= / <`` range), so the cost
-    grows with the number of matching chunks, not the size of the index.
+    Each step is one indexed lookup on ``symbols.symbol_lower`` or
+    ``symbols.symbol_tail`` (equality or a ``>= / <`` range), so the cost
+    grows with the number of matching names, not the size of the index.
+    Within a step, source files come before tests, examples and docs.
+    The hit carries the matched name and its line (``focus_line``), so a
+    window that defines several names is cited by the one that matched.
     """
     fsql, fargs = _filters(params, "c.repo", "c.path")
     base = (
-        "SELECT %s FROM chunks AS c JOIN fts AS f ON f.rowid = c.id WHERE %%s%s "
-        "ORDER BY length(c.symbol), c.repo, c.path, c.start_line LIMIT ?"
+        "SELECT %s, s.symbol, s.line FROM symbols AS s "
+        "JOIN chunks AS c ON c.id = s.chunk_id JOIN fts AS f ON f.rowid = c.id "
+        "WHERE %%s%s ORDER BY c.aux, length(s.symbol), c.repo, c.path, s.line LIMIT ?"
     ) % (_CHUNK_COLS, fsql)
-    steps = [("c.symbol_lower = ?", [term])]
+    steps = [("s.symbol_lower = ?", [term])]
     if "." not in term:
-        steps.append(("c.symbol_tail = ?", [term]))
-    steps.append(
-        ("c.symbol_lower >= ? AND c.symbol_lower < ?",
-         [term, term + _PREFIX_END])
-    )
+        steps.append(("s.symbol_tail = ?", [term]))
+    steps.append(("s.symbol_lower >= ? AND s.symbol_lower < ?", [term, term + _PREFIX_END]))
     hits: list[dict] = []
     seen: set[int] = set()
     for where, args in steps:
         for row in conn.execute(base % where, [*args, *fargs, params.limit]):
             if row[0] not in seen:
                 seen.add(row[0])
-                hits.append(_row_to_hit(row, "symbol"))
+                hit = _row_to_hit(row, "symbol")
+                hit["symbol"] = row[11]
+                hit["focus_line"] = row[12]
+                hits.append(hit)
         if len(hits) >= params.limit:
             break
     return hits[: params.limit]
 
 
+def _plain_words(query: str) -> list[str] | None:
+    """The query's words when it is plain text (words joined by spaces or
+    ``. - : /``, no FTS5 operators, quotes or prefixes), else ``None``."""
+    if not re.fullmatch(r"[\w\s.\-:/]+", query):
+        return None
+    words = re.findall(r"[A-Za-z0-9_]+", query)
+    if not words or any(w.lower() in _FTS_KEYWORDS for w in words):
+        return None
+    return words
+
+
 def _content_hits(conn, params: SearchParams, limit: int) -> list[dict]:
+    """BM25 matches on ``{content terms}``, re-ranked so tests, examples,
+    docs and changelogs (``chunks.aux``) score ``AUX_WEIGHT`` times their
+    BM25 score. Fallbacks for plain-text queries that match nothing:
+
+    * a dotted or punctuated name (``Command.AddCommand``) is retried as its
+      words ANDed, since many languages never write it in that form;
+    * several words are retried as any-of (OR), marked ``match: "partial"``,
+      so one word missing from the code no longer means zero results.
+    """
     fsql, fargs = _filters(params, "repo", "path")
     sql = (
         "SELECT h.rowid, h.repo, h.path, h.branch, h.revision, h.content, "
-        "c.kind, c.symbol, c.start_line, c.end_line, c.bytes, h.rank "
+        "c.kind, c.symbol, c.start_line, c.end_line, c.bytes, h.rank, c.aux "
         "FROM (SELECT rowid, repo, path, branch, revision, content, rank FROM fts "
         "WHERE fts MATCH ?%s ORDER BY rank LIMIT ?) AS h "
         "JOIN chunks AS c ON c.id = h.rowid ORDER BY h.rank"
     ) % fsql
-    for form in fts_query_forms(params.query):
+    fetch = max(limit * CONTENT_PREFETCH_FACTOR, CONTENT_PREFETCH_MIN)
+    words = _plain_words(params.query)
+    forms = [(form, "content") for form in fts_query_forms(params.query)]
+    if words and len(words) > 1:
+        forms.append(
+            ("%s : (%s)" % (MATCH_COLUMNS, " OR ".join('"%s"' % w for w in words)), "partial")
+        )
+    valid = False
+    for i, (form, match) in enumerate(forms):
+        if match == "partial" and len(words or []) < 2:
+            continue
         try:
-            rows = conn.execute(sql, [form, *fargs, limit]).fetchall()
+            rows = conn.execute(sql, [form, *fargs, fetch]).fetchall()
         except sqlite3.OperationalError:
             continue
-        return [_row_to_hit(r, "content", round(-r[11], 4)) for r in rows]
-    raise InvalidQueryError(
-        "invalid query %r: not valid FTS5 syntax and no searchable terms after cleanup"
-        % params.query
-    )
+        valid = True
+        if rows or not words:
+            break
+    if not valid:
+        raise InvalidQueryError(
+            "invalid query %r: not valid FTS5 syntax and no searchable terms after cleanup"
+            % params.query
+        )
+    if not rows:
+        return []
+    scored = [(-r[11] * (AUX_WEIGHT if r[12] else 1.0), r) for r in rows]
+    scored.sort(key=lambda pair: -pair[0])
+    return [_row_to_hit(r, match, round(score, 4)) for score, r in scored[:limit]]
 
 
 def _trigram_hits(conn, params: SearchParams, term: str, limit: int) -> list[dict]:
@@ -437,13 +488,24 @@ def _render(lines: list[str], start_line: int, begin: int, max_chars: int) -> tu
 
 
 def numbered_snippet(
-    content: str, start_line: int, max_chars: int, focus_terms: list[str] | None = None
+    content: str,
+    start_line: int,
+    max_chars: int,
+    focus_terms: list[str] | None = None,
+    focus_line: int | None = None,
 ) -> tuple[str, bool]:
     """Line-numbered (``%5d| text``) snippet of at most ``max_chars``,
     truncated on whole lines with a trailing ``…`` line. When the first line
     mentioning a focus term would be cut off, the snippet starts just above
     that line instead (a leading ``…`` line marks the skipped head)."""
     lines = content.split("\n")
+    if focus_line is not None and focus_line > start_line:
+        # Start at the definition (with a little context above it for doc
+        # comments) instead of the top of the window that contains it.
+        begin = max(0, focus_line - start_line - FOCUS_CONTEXT_LINES)
+        if begin > 0:
+            snippet, _, _ = _render(lines, start_line, begin, max_chars)
+            return snippet, True
     snippet, truncated, shown_until = _render(lines, start_line, 0, max_chars)
     if truncated and focus_terms:
         focus = next(
@@ -516,6 +578,7 @@ def search(conn: sqlite3.Connection, params: SearchParams) -> dict:
             hit["start_line"],
             max_chars,
             None if hit["match"] == "symbol" else focus,
+            hit.get("focus_line"),
         )
         cost = estimate_tokens(citation_header(hit) + "\n" + snippet + "\n")
         if response_tokens + cost > RESPONSE_TOKENS_BUDGET:

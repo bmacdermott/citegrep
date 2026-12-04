@@ -1,0 +1,115 @@
+{
+ "repo": "spf13/cobra",
+ "ref": "v1.8.1",
+ "note": "Queries drafted before inspecting the code; only expect paths/strings were checked afterwards.",
+ "queries": [
+  {
+   "category": "symbol",
+   "query": "Command",
+   "rg_pattern": "type Command struct",
+   "expect": {
+    "path": "command.go",
+    "contains": "type Command struct"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "ExecuteC",
+   "rg_pattern": "func (c *Command) ExecuteC",
+   "expect": {
+    "path": "command.go",
+    "contains": "func (c *Command) ExecuteC"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "MinimumNArgs",
+   "rg_pattern": "func MinimumNArgs",
+   "expect": {
+    "path": "args.go",
+    "contains": "func MinimumNArgs"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "GenBashCompletionV2",
+   "rg_pattern": "GenBashCompletionV2(",
+   "expect": {
+    "path": "bash_completionsV2.go",
+    "contains": "func (c *Command) GenBashCompletionV2"
+   }
+  },
+  {
+   "category": "dotted",
+   "query": "Command.AddCommand",
+   "rg_pattern": "func (c *Command) AddCommand",
+   "expect": {
+    "path": "command.go",
+    "contains": "func (c *Command) AddCommand"
+   }
+  },
+  {
+   "category": "dotted",
+   "query": "Command.Flags",
+   "rg_pattern": "func (c *Command) Flags(",
+   "expect": {
+    "path": "command.go",
+    "contains": "func (c *Command) Flags()"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "suggestions unknown command",
+   "rg_pattern": "suggest",
+   "expect": {
+    "path": "command.go",
+    "contains": "func (c *Command) SuggestionsFor"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "levenshtein distance",
+   "rg_pattern": "levenshtein",
+   "expect": {
+    "path": "cobra.go",
+    "contains": "func ld("
+   }
+  },
+  {
+   "category": "concept",
+   "query": "persistent pre run hooks",
+   "rg_pattern": "PersistentPreRun",
+   "expect": {
+    "path": "command.go",
+    "contains": "PersistentPreRun func"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "mark flag required",
+   "rg_pattern": "MarkFlagRequired",
+   "expect": {
+    "path": "shell_completions.go",
+    "contains": "func (c *Command) MarkFlagRequired"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "mutually exclusive flags",
+   "rg_pattern": "exclusive",
+   "expect": {
+    "path": "flag_groups.go",
+    "contains": "func (c *Command) MarkFlagsMutuallyExclusive"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "help template",
+   "rg_pattern": "template",
+   "expect": {
+    "path": "command.go",
+    "contains": "func (c *Command) HelpTemplate"
+   }
+  }
+ ]
+}

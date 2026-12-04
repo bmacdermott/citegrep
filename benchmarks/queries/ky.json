@@ -1,0 +1,97 @@
+{
+ "repo": "sindresorhus/ky",
+ "ref": "3541888878c4d303a8bc2ad61815f4e048f55a5d",
+ "note": "Held-out set: written before cloning or running citegrep. Clone, then `git checkout` this commit (depth >1 may be needed).",
+ "queries": [
+  {
+   "category": "symbol",
+   "query": "HTTPError",
+   "rg_pattern": "class HTTPError",
+   "expect": {
+    "path": "source/errors/HTTPError.ts",
+    "contains": "class HTTPError"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "TimeoutError",
+   "rg_pattern": "class TimeoutError",
+   "expect": {
+    "path": "source/errors/TimeoutError.ts",
+    "contains": "class TimeoutError"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "Ky",
+   "rg_pattern": "class Ky",
+   "expect": {
+    "path": "source/core/Ky.ts",
+    "contains": "class Ky"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "mergeHeaders",
+   "rg_pattern": "mergeHeaders =",
+   "expect": {
+    "path": "source/utils/merge.ts",
+    "contains": "mergeHeaders"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "retry after header",
+   "rg_pattern": "Retry-After",
+   "expect": {
+    "path": "source/core/retry-timing.ts",
+    "contains": "headers.get('Retry-After')"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "request timeout",
+   "rg_pattern": "timeout",
+   "expect": {
+    "path": "source/utils/timeout.ts",
+    "contains": "timeout"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "before request hooks",
+   "rg_pattern": "beforeRequest",
+   "expect": {
+    "path": "source/core/Ky.ts",
+    "contains": "beforeRequest"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "upload progress",
+   "rg_pattern": "onUploadProgress",
+   "expect": {
+    "path": "source/core/Ky.ts",
+    "contains": "onUploadProgress"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "download progress",
+   "rg_pattern": "onDownloadProgress",
+   "expect": {
+    "path": "source/core/Ky.ts",
+    "contains": "onDownloadProgress"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "search params",
+   "rg_pattern": "searchParams",
+   "expect": {
+    "path": "source/core/Ky.ts",
+    "contains": "searchParams"
+   }
+  }
+ ]
+}

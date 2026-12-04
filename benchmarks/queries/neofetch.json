@@ -1,0 +1,97 @@
+{
+ "repo": "dylanaraps/neofetch",
+ "ref": "ccd5d9f52609bbdcd5d8fa78c4fdb0f12954125f",
+ "note": "Held-out set: written before cloning or running citegrep. Clone, then `git checkout` this commit (depth >1 may be needed).",
+ "queries": [
+  {
+   "category": "symbol",
+   "query": "get_os",
+   "rg_pattern": "get_os()",
+   "expect": {
+    "path": "neofetch",
+    "contains": "get_os() {"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "get_kernel",
+   "rg_pattern": "get_kernel()",
+   "expect": {
+    "path": "neofetch",
+    "contains": "get_kernel() {"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "get_uptime",
+   "rg_pattern": "get_uptime()",
+   "expect": {
+    "path": "neofetch",
+    "contains": "get_uptime() {"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "print_info",
+   "rg_pattern": "print_info()",
+   "expect": {
+    "path": "neofetch",
+    "contains": "print_info() {"
+   }
+  },
+  {
+   "category": "symbol",
+   "query": "get_distro_ascii",
+   "rg_pattern": "get_distro_ascii()",
+   "expect": {
+    "path": "neofetch",
+    "contains": "get_distro_ascii() {"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "memory usage",
+   "rg_pattern": "memory",
+   "expect": {
+    "path": "neofetch",
+    "contains": "get_memory() {"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "gpu detection",
+   "rg_pattern": "gpu",
+   "expect": {
+    "path": "neofetch",
+    "contains": "get_gpu() {"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "terminal font",
+   "rg_pattern": "font",
+   "expect": {
+    "path": "neofetch",
+    "contains": "get_term_font() {"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "battery percentage",
+   "rg_pattern": "battery",
+   "expect": {
+    "path": "neofetch",
+    "contains": "get_battery() {"
+   }
+  },
+  {
+   "category": "concept",
+   "query": "screen resolution",
+   "rg_pattern": "resolution",
+   "expect": {
+    "path": "neofetch",
+    "contains": "get_resolution() {"
+   }
+  }
+ ]
+}

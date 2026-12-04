@@ -353,19 +353,21 @@ class IndexedSymbolLookupTest(TempDirTestCase):
         conn = open_readonly(self.db)
         try:
             for where, args in (
-                ("c.symbol_lower = ?", ["x"]),
-                ("c.symbol_tail = ?", ["x"]),
-                ("c.symbol_lower >= ? AND c.symbol_lower < ?", ["x", "x" + _PREFIX_END]),
+                ("s.symbol_lower = ?", ["x"]),
+                ("s.symbol_tail = ?", ["x"]),
+                ("s.symbol_lower >= ? AND s.symbol_lower < ?", ["x", "x" + _PREFIX_END]),
             ):
                 plan = " | ".join(
                     r[3]
                     for r in conn.execute(
-                        "EXPLAIN QUERY PLAN SELECT c.id FROM chunks AS c "
+                        "EXPLAIN QUERY PLAN SELECT c.id FROM symbols AS s "
+                        "JOIN chunks AS c ON c.id = s.chunk_id "
                         "JOIN fts AS f ON f.rowid = c.id WHERE " + where, args
                     )
                 )
                 with self.subTest(where=where):
-                    self.assertRegex(plan, r"SEARCH c USING (COVERING )?INDEX idx_chunks_symbol_")
+                    self.assertRegex(plan, r"SEARCH s USING (COVERING )?INDEX idx_symbols_")
+                    self.assertNotIn("SCAN s", plan)
                     self.assertNotIn("SCAN c", plan)
         finally:
             conn.close()

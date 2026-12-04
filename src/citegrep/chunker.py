@@ -81,8 +81,9 @@ def split_identifier(token: str) -> list[str]:
 
 def identifier_terms(text: str) -> str:
     """Space-separated word parts of every compound identifier in ``text``
-    (in order, repeats kept so BM25 term frequency stays meaningful).
-    Single-word tokens are left out: ``content`` already indexes them."""
+    (in order, repeats kept so BM25 term frequency stays meaningful), plus
+    each multi-part segment of a dotted identifier, whole. Single-word
+    tokens are left out: ``content`` already indexes them."""
     out: list[str] = []
     for token in _IDENT.findall(text):
         if not any(c.isalpha() for c in token):
@@ -90,6 +91,14 @@ def identifier_terms(text: str) -> str:
         parts = split_identifier(token)
         if len(parts) > 1:
             out.extend(parts)
+        if "." in token:
+            # The tokenizer keeps "exports.compileETag" or "res.sendFile" as
+            # one word, so add each dotted segment whole as well: a search
+            # for "compileETag" then reaches the definition, not only calls.
+            for segment in token.split("."):
+                segment = segment.strip("-")
+                if len(split_identifier(segment)) > 1:
+                    out.append(segment.lower())
     return " ".join(out)
 
 

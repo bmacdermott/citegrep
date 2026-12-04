@@ -39,6 +39,7 @@ from typing import Callable, Iterator
 
 from citegrep import SCHEMA_VERSION, __version__
 from citegrep.chunker import chunk_file, identifier_terms
+from citegrep.defs import find_definitions, is_auxiliary
 from citegrep.filter import (
     DEFAULT_FTS_MAX_BYTES,
     DEFAULT_MAX_FILE_BYTES,
@@ -65,16 +66,37 @@ SCHEMA_STATEMENTS = (
     "path TEXT NOT NULL, "
     "kind TEXT NOT NULL, "
     "symbol TEXT NOT NULL, "
-    "symbol_lower TEXT NOT NULL, "
-    "symbol_tail TEXT NOT NULL, "
+    "aux INTEGER NOT NULL, "
     "start_line INTEGER NOT NULL, "
     "end_line INTEGER NOT NULL, "
     "bytes INTEGER NOT NULL)",
     "CREATE INDEX idx_chunks_repo ON chunks(repo)",
-    "CREATE INDEX idx_chunks_symbol_lower ON chunks(symbol_lower)",
-    "CREATE INDEX idx_chunks_symbol_tail ON chunks(symbol_tail)",
+    # One row per name a chunk defines: the Python AST symbol of a Python
+    # chunk, or each Go/JS/TS/Nix/shell definition found in a window (ranking
+    # only; see citegrep.defs). ``line`` is where the definition starts.
+    "CREATE TABLE symbols ("
+    "chunk_id INTEGER NOT NULL, "
+    "symbol TEXT NOT NULL, "
+    "symbol_lower TEXT NOT NULL, "
+    "symbol_tail TEXT NOT NULL, "
+    "line INTEGER NOT NULL)",
+    "CREATE INDEX idx_symbols_lower ON symbols(symbol_lower)",
+    "CREATE INDEX idx_symbols_tail ON symbols(symbol_tail)",
     "CREATE INDEX idx_chunks_path_lower ON chunks(lower(path))",
 )
+
+
+def _owning_chunk(chunks: list, line: int) -> int | None:
+    """Index of the chunk a definition on ``line`` belongs to: the last chunk
+    (by start line) that covers it. Windows overlap by 10 lines, so a
+    definition in an overlap goes to the later window, where it sits near the
+    top with the most of its body below it."""
+    owner = None
+    for i, chunk in enumerate(chunks):
+        if chunk.start_line <= line <= chunk.end_line:
+            if owner is None or chunk.start_line >= chunks[owner].start_line:
+                owner = i
+    return owner
 
 
 def symbol_keys(symbol: str) -> tuple[str, str]:
@@ -543,6 +565,7 @@ def _write_database(
         fts_rows: list[tuple] = []
         sym_rows: list[tuple] = []
         chunk_rows: list[tuple] = []
+        symbol_rows: list[tuple] = []
 
         def flush() -> None:
             if fts_rows:
@@ -555,13 +578,19 @@ def _write_database(
                     "INSERT INTO fts_symbols(rowid, content) VALUES (?, ?)", sym_rows
                 )
                 conn.executemany(
-                    "INSERT INTO chunks(id, repo, path, kind, symbol, symbol_lower, symbol_tail, "
-                    "start_line, end_line, bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO chunks(id, repo, path, kind, symbol, aux, "
+                    "start_line, end_line, bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     chunk_rows,
+                )
+                conn.executemany(
+                    "INSERT INTO symbols(chunk_id, symbol, symbol_lower, symbol_tail, line) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    symbol_rows,
                 )
                 fts_rows.clear()
                 sym_rows.clear()
                 chunk_rows.clear()
+                symbol_rows.clear()
 
         rowid = 0
         for src in sources:
@@ -573,6 +602,9 @@ def _write_database(
                 except Exception as exc:  # chunker bugs must fail loudly, not drop files
                     raise BuildError("cannot chunk %s/%s: %s" % (src.name, rel, exc)) from exc
                 src.files += 1
+                aux = 1 if is_auxiliary(rel) else 0
+                defs = find_definitions(rel, text)
+                first_id = rowid + 1
                 for chunk in chunks:
                     rowid += 1
                     size = chunk.bytes
@@ -584,10 +616,16 @@ def _write_database(
                     )
                     sym_rows.append((rowid, chunk.content))
                     chunk_rows.append(
-                        (rowid, src.name, rel, chunk.kind, chunk.symbol,
-                         *symbol_keys(chunk.symbol),
+                        (rowid, src.name, rel, chunk.kind, chunk.symbol, aux,
                          chunk.start_line, chunk.end_line, size)
                     )
+                    if chunk.symbol:
+                        symbol_rows.append((rowid, chunk.symbol, *symbol_keys(chunk.symbol),
+                                            chunk.start_line))
+                for line, name in defs:
+                    owner = _owning_chunk(chunks, line)
+                    if owner is not None:
+                        symbol_rows.append((first_id + owner, name, *symbol_keys(name), line))
                 if len(fts_rows) >= BATCH_ROWS:
                     flush()
         flush()

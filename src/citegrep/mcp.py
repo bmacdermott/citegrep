@@ -66,7 +66,8 @@ _READ_ONLY = {
 
 SEARCH_DESCRIPTION = (
     "Ranked, line-numbered code search over the indexed repositories (SQLite "
-    "FTS5 with BM25, Python symbol extraction, trigram substring fallback). "
+    "FTS5 with BM25, definition names for Python, Go, JS/TS, Nix and shell, "
+    "trigram substring fallback). "
     "Exact symbols such as parse_config_file, dotted names such as "
     "HttpClient.send and hyphenated names such as docker-compose match as "
     "whole tokens. Each result carries repo, path, branch, commit, kind, "

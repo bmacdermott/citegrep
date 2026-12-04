@@ -109,12 +109,20 @@ exactly matchable words, ranked with BM25. Next to the verbatim `content`
 column, a `terms` column holds the word parts of every compound identifier in
 the chunk (`BasicAuth` → `basic auth`, `HTTPTransport` → `http transport`,
 `GZipDecoder` → `g gzip zip decoder`, `async_pre_call_hook` →
-`async pre call hook`). Queries match `{content terms}`, so a multi-word query
+`async pre call hook`), plus each multi-part segment of a dotted name whole
+(`exports.compileETag` → `compileetag`), so a bare name reaches a definition
+written with a prefix. Queries match `{content terms}`, so a multi-word query
 such as `basic auth header` reaches CamelCase and snake_case names, while
 returned snippets always come from `content` and are unchanged. The same text also goes into a
 `trigram` table, so a fragment such as `pre_call` still finds
-`async_pre_call_hook` when the exact search comes up empty. Python symbol names,
-including `Class.method`, are stored next to each chunk and matched first. Path
+`async_pre_call_hook` when the exact search comes up empty. Definition names
+(see design choice 2) are matched first, by exact name, then method name, then
+prefix. When a plain-text query matches nothing, a dotted name such as
+`Command.AddCommand` is retried as its separate words, and a multi-word query
+is retried as any-of its words; those results are marked `match: "partial"`.
+Tests, examples, docs, benchmarks and changelogs keep half their BM25 score
+(`AUX_WEIGHT = 0.5`) and sort after source files among equal name matches, so
+the file that defines something outranks the files that mention it most. Path
 matches come last and are capped at 20 files, so a common word like `src`
 cannot crowd out real hits. Matching is limited to the `content` and `terms`
 columns, so a repo or branch name never matches every row.
@@ -127,6 +135,18 @@ top-level code (imports, constants, wiring) is kept as `module` chunks, so files
 like `__init__.py` or `settings.py` are never dropped. Every other file, and any
 Python file that does not parse, is cut into 50-line windows that overlap by 10
 lines. Chunk boundaries never depend on fragile regex parsers.
+
+Outside Python, line-anchored regexes find definition names for **ranking
+only**: Go (`func`, methods as `Type.Method`, `type`), JavaScript/TypeScript
+(`function`, `class`, `exports.x =`, `X.prototype.y =`, `obj.m = function`,
+arrow-function constants, `interface`/`type`/`enum`), Nix (attributes set to
+`mkOption`/`mkEnableOption` or to a function) and shell functions (by extension
+or shebang). Comment lines and Go/JS backtick and Nix `''` strings are skipped.
+Each name is stored with its line in a `symbols` table and attached to the
+window that holds it (the later one, in an overlap); a match on that name ranks
+the window first and starts its snippet at the definition. The windows
+themselves never move, so a missed or false name can only change ranking, never
+which lines a result cites.
 
 **3. Token budgets measured at three characters per token.** Budgets are
 estimated as `chars/3`, which tracks the cl100k tokenizer closely on real code
@@ -212,46 +232,59 @@ Over stdio, stdout carries only JSON-RPC messages. Logs go to stderr.
 `benchmarks/compare_grep.py` compares citegrep with `rg` and `git grep` on local
 clones. It reports cold index time and size, p50/p95 query latency, output size
 in tokens, and whether the canonical definition is in the top 5 hits. It also
-lists the queries where rg wins. A 12-query set for httpx is included in
-`benchmarks/queries/httpx.json`.
+lists the queries where rg wins. Query sets for seven public repositories are in
+`benchmarks/queries/`.
 
 ```bash
 git clone --depth 1 --branch 0.28.1 https://github.com/encode/httpx /tmp/bench/httpx
 python benchmarks/compare_grep.py --repo /tmp/bench/httpx --out bench-results/httpx.md
 ```
 
-**Results** (citegrep 0.1.0, schema 4, Python 3.13, SQLite 3.53.1,
-ripgrep 14.1.0, Linux x86_64; 12 queries × 20 runs; tokens are `chars/3`
-estimates and per-query medians):
+Each query names what an agent would ask citegrep and what it would `rg` for.
+For exact names, rg is given the definition pattern (`class X`, `func (c *T) M`,
+`x = function`), which assumes the agent already knows how the name is
+defined; for concept queries it gets one keyword. All queries were written
+before looking at the code; only the expected file and line were checked
+afterwards.
 
-| Repository | Cold index | DB size | p50 citegrep / rg / git grep | Top-5 hits citegrep / rg | Tokens per query citegrep / rg / rg -C 5 |
+**Results** (citegrep 0.1.0, schema 5, Python 3.13, SQLite 3.53.1,
+ripgrep 14.1.0, Linux x86_64; 20 runs per query; tokens are `chars/3`
+estimates and per-query medians). The first four repositories were used to
+find and fix ranking problems, so they flatter citegrep; the last three are a
+**held-out** set, written and run only after those fixes, with "before" showing
+schema 4 on the same queries.
+
+| Repository | Language | Top-5 hits citegrep / rg | Exact names citegrep / rg | Concept citegrep / rg | Median tokens citegrep / rg / rg -C 5 |
 |---|---|---|---|---|---|
-| httpx 0.28.1 (Python, 125 files) | 0.37 s | 5.80 MiB | 1.1 ms / 5.4 ms / 4.1 ms | 11/12 / 8/12 | 1,504 / 60 / 529 |
-| infra/config repo (multi-language) | pending | pending | pending | pending | pending |
+| httpx 0.28.1 | Python | 11/12 / 8/12 | 8/8 / 8/8 | 3/4 / 0/4 | 1,500 / 59 / 529 |
+| cobra 1.8.1 | Go | 10/12 / 7/12 | 6/6 / 6/6 | 4/6 / 1/6 | 1,675 / 174 / 1,021 |
+| express 4.21.2 | JavaScript | 9/12 / 7/12 | 7/7 / 7/7 | 2/5 / 0/5 | 1,594 / 28 / 156 |
+| disko | Nix | 8/11 / 4/11 | 3/3 / 0/3 | 5/8 / 4/8 | 1,227 / 1,180 / 5,466 |
+| bubbletea (held out) | Go | 11/12 / 7/12 (before: 4/12) | 7/7 / 7/7 | 4/5 / 0/5 | 1,596 / 26 / 195 |
+| ky (held out) | TypeScript | 7/10 / 6/10 (before: 1/10) | 4/4 / 4/4 | 3/6 / 2/6 | 1,643 / 3,013 / 15,896 |
+| neofetch (held out) | shell | 9/10 / 7/10 (before: 6/10) | 5/5 / 5/5 | 4/5 / 2/5 | 1,106 / 447 / 1,858 |
 
-The p50 for citegrep is the in-process search core; the `citegrep query` CLI is
-34.2 ms p50 because it includes Python interpreter start-up.
+Totals: 38/47 against rg's 26/47 on the first four, and 27/32 (up from 11/32)
+against rg's 20/32 on the held-out three. Per repository, cold indexing takes
+0.16–0.56 s, the database is 2.9–10.9 MiB, and the citegrep search core answers
+in 1.1–1.5 ms p50 against 4.7–6.7 ms for rg (the `citegrep query` CLI adds about
+33 ms of Python start-up).
 
-Split by query type, the picture is very different:
-
-| httpx query type | Top-5 hits citegrep / rg | Median tokens citegrep / rg / rg -C 5 |
-|---|---|---|
-| Symbol and dotted (8), rg given `class X` / `def y` | 8/8 / 8/8 | 1,571 / 24 / 219 |
-| Concept (4), rg given one keyword | 3/4 / 0/4 | 986 / 1,742 / 9,856 |
-
-- When you already know the exact definition pattern, `rg 'class Foo'` or
-  `rg 'def bar'` finds it with a median of about 1.5% of citegrep's output,
-  because citegrep returns up to 10 ranked snippets rather than one line. The
-  gap closes when the pattern is common (`def stream`: 379 vs 390 tokens).
-- For concept queries citegrep finds the definition rg misses and returns
-  5–50× fewer tokens than `rg -C 5`.
-- The one remaining miss, `basic auth header`, ranks
-  `BasicAuth._build_auth_header` second, but the benchmark only counts a hit
-  whose line range includes `class BasicAuth`, and the class header chunk is
-  not in the top 5.
+- **Exact names:** citegrep finds 40/40 and rg 37/40 (it misses disko's three
+  Nix options, which have no definition keyword to grep for). When you already
+  know the definition pattern, `rg 'class Foo'` or `rg 'func (c *T) Bar'` answers in
+  tens of tokens where citegrep returns up to 10 ranked snippets (about 1,500
+  tokens). The gap closes when the pattern is common (`def stream`: 379 vs 390
+  tokens).
+- **Concept queries:** citegrep finds 25/39 against rg's 9/39, usually with far
+  fewer tokens than `rg -C 5`.
+- **Known misses** include `basic auth header` on httpx (ranks
+  `BasicAuth._build_auth_header` second; the benchmark only counts the
+  `class BasicAuth` line) and ky's hook and progress options, which are defined
+  as TypeScript type members rather than functions.
 - One httpx file is still excluded: `tests/models/whatwg.json` (WHATWG URL test
-  vectors) contains a `redis://user:password@` URL, which the DSN rule blocks
-  by design. It is listed in `filtered_secret_files`.
+  vectors) contains a Redis URL with a user name and password, which the DSN
+  rule blocks by design. It is listed in `filtered_secret_files`.
 
 ### Scaling
 
@@ -264,14 +297,14 @@ includes about 3 ms of process start-up).
 
 | Copies | Build | Exact name (`HTTPTransport`) | Concept (`basic auth header`) | Common word (`request`) | rg |
 |---|---|---|---|---|---|
-| 1× | 0.10 s | 0.6 ms | 0.4 ms | 0.8 ms | 4.5 ms |
-| 4× | 0.39 s | 0.7 ms | 0.5 ms | 1.6 ms | 4.2 ms |
-| 16× | 1.92 s | 0.6 ms | 0.7 ms | 2.7 ms | 5.4 ms |
-| 64× | 7.60 s | 1.1 ms | 1.6 ms | 8.4 ms | 5.1 ms |
+| 1× | 0.12 s | 0.7 ms | 0.4 ms | 1.1 ms | 4.1 ms |
+| 4× | 0.45 s | 1.2 ms | 0.7 ms | 1.8 ms | 4.4 ms |
+| 16× | 2.20 s | 1.1 ms | 1.2 ms | 2.8 ms | 4.4 ms |
+| 64× | 9.04 s | 1.4 ms | 1.7 ms | 8.7 ms | 4.4 ms |
 
 - Exact-name and concept lookups stay roughly flat: symbol lookups are
-  indexed equality and range scans on `chunks.symbol_lower` and
-  `chunks.symbol_tail`, and concept queries go through the FTS5 inverted index.
+  indexed equality and range scans on `symbols.symbol_lower` and
+  `symbols.symbol_tail`, and concept queries go through the FTS5 inverted index.
   (Before schema 4, symbol lookups scanned every chunk and took 31.5 ms at 64×.)
 - A common word grows with the number of chunks that contain it, because BM25
   has to score every match before it can pick the top 10. That is true of any
@@ -288,7 +321,8 @@ includes about 3 ms of process start-up).
 ### Use citegrep when:
 
 - **You want ranked, token-capped code search for LLMs without an embedding stack.**
-  You get BM25 relevance ranking, Python AST symbol extraction, trigram substring
+  You get BM25 relevance ranking, Python AST symbols plus Go/JS/TS/Nix/shell
+  definition names, trigram substring
   fallback, line numbers, and a hard 2,400-token response cap using only Python
   and SQLite—no vector database, no GPU, no embedding API keys.
 - **You need to search across multiple repositories with commit provenance.**
