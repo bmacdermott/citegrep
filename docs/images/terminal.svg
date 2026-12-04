@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="711" viewBox="0 0 900 711" role="img" aria-labelledby="t d">
+<title id="t">citegrep query output</title>
+<desc id="d">$ citegrep query &quot;Command.AddCommand&quot; --db index.db --limit 2
+repo_search &quot;Command.AddCommand&quot;: 2 result(s), ~344 tokens (chars/3 estimate, budget 2400), index built 2026-12-04T16:47:22Z
+
+== cobra:command.go:1281-1330 | window Command.AddCommand | v1.8.1@e94f6d0dd9a5 | symbol ==
+ 1281| …
+ 1304| 
+ 1305| // AddCommand adds one or more commands to this parent command.
+ 1306| func (c *Command) AddCommand(cmds ...*Command) {
+ 1307| 	for i, x := range cmds {
+ 1308| 		if cmds[i] == c {
+ 1309| 			panic(&quot;Command can&#x27;t be a child of itself&quot;)
+ 1310| 		}
+ 1311| 		cmds[i].parent = c
+ 1312| 		// update max lengths
+ 1313| 		usageLen := len(x.Use)
+ 1314| 		if usageLen &gt; c.commandsMaxUseLen {
+ 1315| …
+
+== cobra:command_test.go:241-290 | window | v1.8.1@e94f6d0dd9a5 | content ==
+  241| 
+  242| 	rootCmd := &amp;Command{Use: &quot;root&quot;, Run: run, PreRun: run}
+  243| 	childCmd := &amp;Command{Use: &quot;child&quot;, Run: run, PreRun: run}
+  244| 	granchildCmd := &amp;Command{Use: &quot;grandchild&quot;, Run: run, PreRun: run}
+  245| 
+  246| 	childCmd.AddCommand(granchildCmd)
+  247| 	rootCmd.AddCommand(childCmd)
+  248| 
+  249| 	if _, err := executeCommand(rootCmd, &quot;&quot;); err != nil {
+  250| 		t.Errorf(&quot;Root command must not fail: %+v&quot;, err)
+  251| 	}
+  252| …
+</desc>
+<style>text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif} .mono{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace}</style>
+<rect x="0.5" y="0.5" width="899" height="710" rx="12" fill="#0d1117" stroke="#30363d"/>
+<path d="M12.5,0.5 H887.5 a12,12 0 0 1 12,12 V36 H0.5 V12.5 a12,12 0 0 1 12,-12 z" fill="#161b22"/>
+<line x1="0.5" y1="36" x2="899.5" y2="36" stroke="#30363d"/>
+<circle cx="22" cy="18" r="6" fill="#ff5f57"/>
+<circle cx="42" cy="18" r="6" fill="#febc2e"/>
+<circle cx="62" cy="18" r="6" fill="#28c840"/>
+<text x="450.0" y="23" font-size="12.5" text-anchor="middle" fill="#7d8590">citegrep query</text>
+<text class="mono" x="20" y="64" font-size="13" xml:space="preserve"><tspan fill="#3fb950">$ </tspan><tspan fill="#e6edf3">citegrep query &quot;Command.AddCommand&quot; --db index.db --limit 2</tspan></text>
+<text class="mono" x="20" y="102" font-size="13" xml:space="preserve"><tspan fill="#7d8590">repo_search &quot;Command.AddCommand&quot;: 2 result(s), ~344 tokens (chars/3 estimate, budget 2400), index built 20</tspan></text>
+<text class="mono" x="20" y="121" font-size="13" xml:space="preserve"><tspan fill="#7d8590">26-12-04T16:47:22Z</tspan></text>
+<text class="mono" x="20" y="159" font-size="13" xml:space="preserve"><tspan fill="#58a6ff" font-weight="600">== cobra:command.go:1281-1330 | window Command.AddCommand | v1.8.1@e94f6d0dd9a5 | symbol ==</tspan></text>
+<text class="mono" x="20" y="178" font-size="13" xml:space="preserve"><tspan fill="#7d8590"> 1281|</tspan><tspan fill="#e6edf3"> …</tspan></text>
+<text class="mono" x="20" y="197" font-size="13" xml:space="preserve"><tspan fill="#7d8590"> 1304|</tspan><tspan fill="#e6edf3"> </tspan></text>
+<text class="mono" x="20" y="216" font-size="13" xml:space="preserve"><tspan fill="#7d8590"> 1305|</tspan><tspan fill="#e6edf3"> // AddCommand adds one or more commands to this parent command.</tspan></text>
+<text class="mono" x="20" y="235" font-size="13" xml:space="preserve"><tspan fill="#7d8590"> 1306|</tspan><tspan fill="#e6edf3"> func (c *Command) AddCommand(cmds ...*Command) {</tspan></text>
+<text class="mono" x="20" y="254" font-size="13" xml:space="preserve"><tspan fill="#7d8590"> 1307|</tspan><tspan fill="#e6edf3">     for i, x := range cmds {</tspan></text>
+<text class="mono" x="20" y="273" font-size="13" xml:space="preserve"><tspan fill="#7d8590"> 1308|</tspan><tspan fill="#e6edf3">         if cmds[i] == c {</tspan></text>
+<text class="mono" x="20" y="292" font-size="13" xml:space="preserve"><tspan fill="#7d8590"> 1309|</tspan><tspan fill="#e6edf3">             panic(&quot;Command can&#x27;t be a child of itself&quot;)</tspan></text>
+<text class="mono" x="20" y="311" font-size="13" xml:space="preserve"><tspan fill="#7d8590"> 1310|</tspan><tspan fill="#e6edf3">         }</tspan></text>
+<text class="mono" x="20" y="330" font-size="13" xml:space="preserve"><tspan fill="#7d8590"> 1311|</tspan><tspan fill="#e6edf3">         cmds[i].parent = c</tspan></text>
+<text class="mono" x="20" y="349" font-size="13" xml:space="preserve"><tspan fill="#7d8590"> 1312|</tspan><tspan fill="#e6edf3">         // update max lengths</tspan></text>
+<text class="mono" x="20" y="368" font-size="13" xml:space="preserve"><tspan fill="#7d8590"> 1313|</tspan><tspan fill="#e6edf3">         usageLen := len(x.Use)</tspan></text>
+<text class="mono" x="20" y="387" font-size="13" xml:space="preserve"><tspan fill="#7d8590"> 1314|</tspan><tspan fill="#e6edf3">         if usageLen &gt; c.commandsMaxUseLen {</tspan></text>
+<text class="mono" x="20" y="406" font-size="13" xml:space="preserve"><tspan fill="#7d8590"> 1315|</tspan><tspan fill="#e6edf3"> …</tspan></text>
+<text class="mono" x="20" y="444" font-size="13" xml:space="preserve"><tspan fill="#58a6ff" font-weight="600">== cobra:command_test.go:241-290 | window | v1.8.1@e94f6d0dd9a5 | content ==</tspan></text>
+<text class="mono" x="20" y="463" font-size="13" xml:space="preserve"><tspan fill="#7d8590">  241|</tspan><tspan fill="#e6edf3"> </tspan></text>
+<text class="mono" x="20" y="482" font-size="13" xml:space="preserve"><tspan fill="#7d8590">  242|</tspan><tspan fill="#e6edf3">     rootCmd := &amp;Command{Use: &quot;root&quot;, Run: run, PreRun: run}</tspan></text>
+<text class="mono" x="20" y="501" font-size="13" xml:space="preserve"><tspan fill="#7d8590">  243|</tspan><tspan fill="#e6edf3">     childCmd := &amp;Command{Use: &quot;child&quot;, Run: run, PreRun: run}</tspan></text>
+<text class="mono" x="20" y="520" font-size="13" xml:space="preserve"><tspan fill="#7d8590">  244|</tspan><tspan fill="#e6edf3">     granchildCmd := &amp;Command{Use: &quot;grandchild&quot;, Run: run, PreRun: run}</tspan></text>
+<text class="mono" x="20" y="539" font-size="13" xml:space="preserve"><tspan fill="#7d8590">  245|</tspan><tspan fill="#e6edf3"> </tspan></text>
+<text class="mono" x="20" y="558" font-size="13" xml:space="preserve"><tspan fill="#7d8590">  246|</tspan><tspan fill="#e6edf3">     childCmd.AddCommand(granchildCmd)</tspan></text>
+<text class="mono" x="20" y="577" font-size="13" xml:space="preserve"><tspan fill="#7d8590">  247|</tspan><tspan fill="#e6edf3">     rootCmd.AddCommand(childCmd)</tspan></text>
+<text class="mono" x="20" y="596" font-size="13" xml:space="preserve"><tspan fill="#7d8590">  248|</tspan><tspan fill="#e6edf3"> </tspan></text>
+<text class="mono" x="20" y="615" font-size="13" xml:space="preserve"><tspan fill="#7d8590">  249|</tspan><tspan fill="#e6edf3">     if _, err := executeCommand(rootCmd, &quot;&quot;); err != nil {</tspan></text>
+<text class="mono" x="20" y="634" font-size="13" xml:space="preserve"><tspan fill="#7d8590">  250|</tspan><tspan fill="#e6edf3">         t.Errorf(&quot;Root command must not fail: %+v&quot;, err)</tspan></text>
+<text class="mono" x="20" y="653" font-size="13" xml:space="preserve"><tspan fill="#7d8590">  251|</tspan><tspan fill="#e6edf3">     }</tspan></text>
+<text class="mono" x="20" y="672" font-size="13" xml:space="preserve"><tspan fill="#7d8590">  252|</tspan><tspan fill="#e6edf3"> …</tspan></text>
+</svg>

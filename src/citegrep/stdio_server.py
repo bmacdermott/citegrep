@@ -12,9 +12,13 @@ from __future__ import annotations
 
 import json
 import sys
-from typing import BinaryIO
+from typing import TYPE_CHECKING, BinaryIO
+from uuid import uuid4
 
 from citegrep.mcp import PARSE_ERROR, PROTOCOL_LATEST, McpServer, error_response
+
+if TYPE_CHECKING:
+    from citegrep.metrics import SearchMetrics
 
 
 def serve_stdio(
@@ -22,15 +26,18 @@ def serve_stdio(
     status_path: str | None = None,
     stdin: BinaryIO | None = None,
     stdout: BinaryIO | None = None,
+    *,
+    metrics: SearchMetrics | None = None,
 ) -> int:
     proto_in = stdin if stdin is not None else sys.stdin.buffer
     proto_out = stdout if stdout is not None else sys.stdout.buffer
     saved_stdout = sys.stdout
     sys.stdout = sys.stderr
-    server = McpServer(db_path, status_path)
+    server = McpServer(db_path, status_path, metrics=metrics, transport="mcp_stdio")
     sys.stderr.write("citegrep: MCP stdio server ready (db=%s)\n" % db_path)
     sys.stderr.flush()
     session_version: str | None = None
+    metrics_context = {"session_id": uuid4().hex} if metrics is not None else {}
     try:
         for raw in proto_in:
             line = raw.strip()
@@ -42,7 +49,7 @@ def serve_stdio(
                 message = None
                 response = error_response(None, PARSE_ERROR, "Parse error: body is not valid JSON")
             else:
-                response = server.handle(message, session_version or PROTOCOL_LATEST)
+                response = server.handle(message, session_version or PROTOCOL_LATEST, **metrics_context)
             if (
                 isinstance(message, dict)
                 and message.get("method") == "initialize"
@@ -50,6 +57,9 @@ def serve_stdio(
                 and "result" in response
             ):
                 session_version = response["result"].get("protocolVersion")
+                if metrics is not None:
+                    params = message.get("params")
+                    metrics_context["client_info"] = params.get("clientInfo") if isinstance(params, dict) else None
             if response is None:
                 continue
             data = json.dumps(response, ensure_ascii=False, separators=(",", ":"))

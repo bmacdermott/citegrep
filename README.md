@@ -17,6 +17,8 @@ Every result carries `(repo, path, branch, commit, kind, symbol, start_line,
 end_line)`, so an agent or a reviewer can check exactly which revision a
 snippet came from.
 
+![citegrep query output: the Command.AddCommand method from cobra's command.go, cited with its line range, branch and commit, followed by a test file that calls it](docs/images/terminal.svg)
+
 ## Install
 
 From a clone (not yet published to PyPI):
@@ -102,6 +104,10 @@ build leaves the existing index untouched.
 
 ## How it works: five design choices
 
+![Architecture: citegrep index filters, chunks, names and indexes your repositories into one SQLite file; citegrep serve opens it read-only for MCP and OpenAPI clients](docs/images/architecture.svg)
+
+![Query flow: symbol names, BM25 full text with fallbacks, trigram substrings and file paths, cut to a 2,400-token budget, with an annotated result header](docs/images/query-flow.svg)
+
 **1. SQLite FTS5 with two tokenizers.** Chunk text goes into an FTS5 table whose
 `unicode61` tokenizer keeps `_`, `-` and `.` inside tokens. That makes
 `deploy_trees_sync_ff`, `RepoIndex.query` and `repo-index-server` single,
@@ -158,8 +164,10 @@ tokens: once the next result would go over, citegrep stops and sets
 `truncated: true`.
 
 **4. Read-only serving with filtering before indexing.** The server opens the
-database with SQLite's `mode=ro` (plus `query_only`), runs no subprocesses, and
-reads no files except the database and the optional status file. It never needs
+database with SQLite's `mode=ro` (plus `query_only`), runs no subprocesses while
+answering requests, and reads no files except the database and the optional
+status file (with metrics enabled, it also appends to its private metrics log
+and asks Git once at start-up for its own source commit). It never needs
 your working trees or `.git` directories. Before anything is indexed, citegrep
 skips denied directories (`.git`, `node_modules`, `dist`, `vendor`, `secrets`,
 ...), symlinks, binary files, empty files, oversized files, key and dotenv
@@ -206,7 +214,7 @@ errors, such as a bad `limit` or an unusable query, come back as results with
 `isError: true`.
 
 - **2026-07-28 (stateless).** `server/discover` returns `supportedVersions`,
-  `capabilities`, `instructions` and the server name and version under
+  `capabilities`, `instructions`, `ttlMs`, `cacheScope` and the server name and version under
   `_meta["io.modelcontextprotocol/serverInfo"]`. Results carry
   `resultType: "complete"`, and `tools/list` adds `ttlMs` and
   `cacheScope: "public"`. Over HTTP, a request with
@@ -227,6 +235,109 @@ other session is treated as 2026-07-28.
 
 Over stdio, stdout carries only JSON-RPC messages. Logs go to stderr.
 
+## Local retrieval metrics
+
+Metrics are off by default. Add `--metrics-file PATH` to `serve` (stdio or
+HTTP) or `query` to append one JSONL record per search that reaches the search
+engine. The parent directory must already exist. citegrep creates the file
+with mode `0600` and requires an existing destination to be an owner-only
+regular file. Append failures leave search responses intact and produce at
+most one generic stderr warning per server process. The index stays read-only,
+and stdio stdout carries only JSON-RPC. The log grows until you rotate or
+remove it.
+
+For separate Codex and Claude Code logs, append the following flags to the
+**existing** citegrep server arguments in each client's active registration,
+keeping the same launcher and database:
+
+| Client | Additional args |
+|---|---|
+| Codex (`[mcp_servers.citegrep].args` in `~/.codex/config.toml`) | `"--metrics-file", "/home/YOU/.cache/citegrep/codex-search.jsonl"` |
+| Claude Code (the active `citegrep` registration's `args` array) | `"--metrics-file", "/home/YOU/.cache/citegrep/claude-search.jsonl"` |
+
+Restart the clients after changing their registrations. For a fresh
+registration, put the extra args after the server command in
+`codex mcp add citegrep -- citegrep serve --stdio --db …` or
+`claude mcp add --scope user citegrep -- citegrep serve --stdio --db …`.
+User-scoped Claude Code registration can be overridden by a project-specific
+one. Separate destinations identify the installation even when MCP client
+metadata is unavailable.
+
+Each schema-version-2 record includes the completion timestamp (UTC),
+monotonic search time in milliseconds (validation through result construction,
+excluding metrics I/O and transport), citegrep version and source commit,
+indexed revisions, search stages attempted in order, returned count, the
+existing `chars/3` estimate for snippets and citations, three truncation flags
+(response budget, result limit, and any returned snippet), and a zero-result
+flag for successful empty responses. Errors contain the status and a fixed
+category. Success-only fields are `null` on errors. Version 2 adds a
+`request` object describing what was asked without storing it: the SHA-256 of
+the query plus its length and word count, the `limit` and `max_snippet_tokens`
+in effect, and SHA-256 digests of any `repo`, `extension` and `path_glob`
+filters (`null` when absent). For rejected requests these come from the raw
+values. It also adds `request_seq` (1, 2, 3, … per stdio session, per process
+for HTTP and CLI), `index_built_at` from the index that answered, and
+`citegrep_source_dirty` (below). The result-limit flag
+describes candidates collected by the ranked search. `repo_status` and
+requests rejected by transport or JSON-RPC validation do not write records.
+
+Indexed revisions map SHA-256 hashes of the repository aliases to full commit
+IDs or `untracked` for plain directories. The repo filter digest uses the same
+hash, so the two can be joined; to identify a hash, compute it for a name you
+know (`printf %s medina | sha256sum`). A digest of a short query or filter can
+be confirmed by guessing, so treat the log as private. They come from the index opened for
+that search and are `null` if its metadata could not be read. The source commit
+comes from the loaded checkout's Git HEAD or installed VCS provenance when
+available. For a checkout (including an editable install, where the working
+tree is the running code), `citegrep_source_dirty` is `true` when the working
+tree differs from HEAD, untracked files included; it is `null` when unknown.
+Both are read once at start-up by running `git`, the only subprocess the server
+starts, and only when metrics are enabled without
+`--metrics-source-revision`. For a known build
+without provenance, pass `--metrics-source-revision FULL_COMMIT_ID` using the
+commit actually built. Otherwise the field is `null`.
+
+Client name and version come from the individual request's MCP `clientInfo`
+metadata for 2026-07-28, or the `initialize` request for legacy stdio. These are
+self-reported fields. Legacy HTTP cannot associate its initialize request with
+later requests, and HTTP OpenAPI and CLI calls have no MCP identity. Missing
+or malformed values are `null`. Each stdio connection gets a random
+`session_id`, which groups queries within that connection. It is independent
+of the harness conversation ID and is `null` for HTTP and CLI. Records omit
+queries, filters, repository aliases, branches, paths, source snippets,
+request IDs, credentials, and error messages; queries and filters appear
+only as the digests and counts described above.
+
+### Agent-side measurements already on disk
+
+The following fields were observed in local Codex 0.174.0 and Claude Code
+2.1.336 records. Availability depends on the client version and whether it
+persisted the session. These records can contain prompts, tool arguments, and
+tool outputs. citegrep does not read them.
+
+- **Codex** writes rollouts under `~/.codex/sessions/`. The `token_count`
+  events expose `last_token_usage` and cumulative `total_token_usage` with
+  input, cached input, cache-write input, output, reasoning output, and total
+  tokens. Use the latest cumulative snapshot for a session total. Function
+  and custom tool calls are paired with their outputs by `call_id`. In the
+  local `thread_history_1.sqlite`, `thread_items` also has `mcpToolCall` items
+  with server, tool, completion status, and duration, keyed by thread and
+  turn. `state_5.sqlite` has a per-thread `tokens_used` field.
+- **Claude Code** writes transcripts under `~/.claude/projects/`.
+  Assistant messages carry model and usage data, including input, output,
+  cache-read input, and cache-creation input tokens. Usage may repeat across
+  transcript rows for one response. Group by session and assistant
+  `message.id` before aggregating and use the final usage for each message.
+  Count distinct `tool_use.id` values by tool name and join to
+  `tool_result.tool_use_id` for completion and error data. Use transcript
+  timestamps for approximate timing when needed.
+  [Claude Code session documentation](https://code.claude.com/docs/en/how-claude-code-works#work-with-sessions)
+
+The harness counters measure model usage across a conversation. citegrep's
+estimate measures only returned retrieval content. You can compare events
+by installation, timestamps, and tool order, but the MCP connection ID
+does not provide an exact join to harness records.
+
 ## Benchmark
 
 `benchmarks/compare_grep.py` compares citegrep with `rg` and `git grep` on local
@@ -243,9 +354,11 @@ python benchmarks/compare_grep.py --repo /tmp/bench/httpx --out bench-results/ht
 Each query names what an agent would ask citegrep and what it would `rg` for.
 For exact names, rg is given the definition pattern (`class X`, `func (c *T) M`,
 `x = function`), which assumes the agent already knows how the name is
-defined; for concept queries it gets one keyword. All queries were written
-before looking at the code; only the expected file and line were checked
-afterwards.
+defined; for concept queries it gets one keyword. The httpx set came with the
+project; the other six were written before looking at each repository's code,
+and only the expected file and line were checked afterwards.
+
+![Top-5 hit rates for citegrep and rg on seven repositories](docs/images/benchmark.svg)
 
 **Results** (citegrep 0.1.0, schema 5, Python 3.13, SQLite 3.53.1,
 ripgrep 14.1.0, Linux x86_64; 20 runs per query; tokens are `chars/3`
@@ -331,8 +444,8 @@ includes about 3 ms of process start-up).
   came from.
 - **You want to expose repositories to chat UIs (like Open WebUI) or sandboxed agents safely.**
   The server opens a pre-filtered SQLite snapshot strictly read-only (`mode=ro`),
-  runs zero subprocesses, and never needs filesystem access to your live working
-  trees or `.git` directories.
+  runs no subprocesses while answering requests, and never needs filesystem
+  access to your live working trees or `.git` directories.
 - **You look up exact identifiers, dotted methods, or hyphenated filenames.**
   Unlike embedding search—which blurs `deploy_trees_sync_ff` into loosely related
   prose—`unicode61` with `_-.` kept inside tokens matches exact symbols cleanly.
@@ -360,6 +473,11 @@ includes about 3 ms of process start-up).
   language-server index.
 
 ## Development
+
+The README images are generated by `python docs/images/build.py`. To refresh
+the terminal screenshot, capture real output first, for example
+`citegrep query "Command.AddCommand" --db index.db --limit 2 > out.txt`, then run
+`python docs/images/build.py --terminal-output out.txt`.
 
 ```bash
 python -m unittest discover -s tests -v

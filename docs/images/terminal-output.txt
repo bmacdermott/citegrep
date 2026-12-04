@@ -1,0 +1,30 @@
+repo_search "Command.AddCommand": 2 result(s), ~344 tokens (chars/3 estimate, budget 2400), index built 2026-12-04T16:47:22Z
+
+== cobra:command.go:1281-1330 | window Command.AddCommand | v1.8.1@e94f6d0dd9a5 | symbol ==
+ 1281| …
+ 1304| 
+ 1305| // AddCommand adds one or more commands to this parent command.
+ 1306| func (c *Command) AddCommand(cmds ...*Command) {
+ 1307| 	for i, x := range cmds {
+ 1308| 		if cmds[i] == c {
+ 1309| 			panic("Command can't be a child of itself")
+ 1310| 		}
+ 1311| 		cmds[i].parent = c
+ 1312| 		// update max lengths
+ 1313| 		usageLen := len(x.Use)
+ 1314| 		if usageLen > c.commandsMaxUseLen {
+ 1315| …
+
+== cobra:command_test.go:241-290 | window | v1.8.1@e94f6d0dd9a5 | content ==
+  241| 
+  242| 	rootCmd := &Command{Use: "root", Run: run, PreRun: run}
+  243| 	childCmd := &Command{Use: "child", Run: run, PreRun: run}
+  244| 	granchildCmd := &Command{Use: "grandchild", Run: run, PreRun: run}
+  245| 
+  246| 	childCmd.AddCommand(granchildCmd)
+  247| 	rootCmd.AddCommand(childCmd)
+  248| 
+  249| 	if _, err := executeCommand(rootCmd, ""); err != nil {
+  250| 		t.Errorf("Root command must not fail: %+v", err)
+  251| 	}
+  252| …

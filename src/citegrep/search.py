@@ -32,10 +32,14 @@ import math
 import os
 import re
 import sqlite3
+import time
 from urllib.parse import quote
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
 
 from citegrep import SCHEMA_VERSION, __version__
+
+if TYPE_CHECKING:
+    from citegrep.metrics import SearchMetrics
 
 CHARS_PER_TOKEN = 3
 ESTIMATOR = "chars/%d" % CHARS_PER_TOKEN
@@ -366,7 +370,7 @@ def _plain_words(query: str) -> list[str] | None:
     return words
 
 
-def _content_hits(conn, params: SearchParams, limit: int) -> list[dict]:
+def _content_hits(conn, params: SearchParams, limit: int, strategies: list[str] | None = None) -> list[dict]:
     """BM25 matches on ``{content terms}``, re-ranked so tests, examples,
     docs and changelogs (``chunks.aux``) score ``AUX_WEIGHT`` times their
     BM25 score. Fallbacks for plain-text queries that match nothing:
@@ -395,6 +399,9 @@ def _content_hits(conn, params: SearchParams, limit: int) -> list[dict]:
     for i, (form, match) in enumerate(forms):
         if match == "partial" and len(words or []) < 2:
             continue
+        if strategies is not None:
+            strategy = "fts5_retry" if i else "fts5"
+            strategies.append("fts5_partial" if match == "partial" else strategy)
         try:
             rows = conn.execute(sql, [form, *fargs, fetch]).fetchall()
         except sqlite3.OperationalError:
@@ -538,11 +545,16 @@ def citation_header(hit: Mapping[str, Any]) -> str:
 # --------------------------------------------------------------------------
 
 
-def search(conn: sqlite3.Connection, params: SearchParams) -> dict:
+def search(conn: sqlite3.Connection, params: SearchParams, observation: dict | None = None) -> dict:
     """Run the ranked search on an open read-only connection."""
     if not re.search(r"\w", params.query):
         raise InvalidQueryError("query %r has no searchable terms" % params.query)
     meta = read_meta(conn)
+    strategies = None
+    if observation is not None:
+        observation["repos"] = meta.get("repos")
+        observation["index_built_at"] = meta.get("built_at")
+        strategies = observation["search_strategies"]
     term = _meta_term(params.query)
     single_token = bool(term) and not re.search(r"\s", term)
 
@@ -556,13 +568,19 @@ def search(conn: sqlite3.Connection, params: SearchParams) -> dict:
                 hits.append(hit)
 
     if single_token and len(term) >= 2:
+        if strategies is not None:
+            strategies.append("symbol")
         take(_symbol_hits(conn, params, term))
-    take(_content_hits(conn, params, params.limit + len(hits)))
+    take(_content_hits(conn, params, params.limit + len(hits), strategies))
     primary = len(hits)
     trigram_ok = single_token and len(term) >= 3
     if trigram_ok and (primary == 0 or (params.has_filters and primary < params.limit)):
+        if strategies is not None:
+            strategies.append("trigram")
         take(_trigram_hits(conn, params, term, params.limit))
     if single_token and len(term) >= 2 and len(hits) < params.limit:
+        if strategies is not None:
+            strategies.append("path")
         take(_path_hits(conn, params, term))
 
     focus = _focus_terms(params.query)
@@ -604,6 +622,9 @@ def search(conn: sqlite3.Connection, params: SearchParams) -> dict:
             }
         )
 
+    if observation is not None:
+        observation["result_limit_truncated"] = len(hits) > params.limit
+
     return {
         "query": params.query,
         "limit": params.limit,
@@ -631,20 +652,57 @@ def search(conn: sqlite3.Connection, params: SearchParams) -> dict:
     }
 
 
-def run_search(db_path: str, raw_params: Mapping[str, Any]) -> tuple[int, dict]:
-    """Validate, search and map errors to an HTTP-style status code. This is
-    the single entry point behind every transport."""
+def run_search(
+    db_path: str,
+    raw_params: Mapping[str, Any],
+    *,
+    metrics: SearchMetrics | None = None,
+    transport: str = "cli",
+    client_info: object = None,
+    session_id: str | None = None,
+) -> tuple[int, dict]:
+    """Validate, search and map errors to an HTTP-style status code."""
+    observation = {"search_strategies": []} if metrics is not None else None
+    started = time.perf_counter() if metrics is not None else None
+    code, payload, error = 500, {}, "internal_error"
+    params = None
     try:
         params = validate_params(raw_params)
         conn = open_readonly(db_path)
         try:
-            return 200, search(conn, params)
+            results = search(conn, params, observation)
         finally:
             conn.close()
+        code, payload, error = 200, results, None
     except SearchError as exc:
-        return exc.status, {"error": str(exc)}
+        code, payload, error = exc.status, {"error": str(exc)}, type(exc).__name__
     except sqlite3.Error as exc:
-        return 500, {"error": "index read failed: %s" % exc}
+        payload, error = {"error": "index read failed: %s" % exc}, "sqlite_error"
+    finally:
+        if metrics is not None:
+            from citegrep.metrics import request_fields
+
+            result_count = payload.get("total")
+            metrics.write(db_path, {
+                "request": request_fields(raw_params, params),
+                "index_built_at": observation.get("index_built_at"),
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
+                "transport": transport,
+                "session_id": session_id,
+                "search_strategies": observation["search_strategies"],
+                "result_count": result_count,
+                "estimated_returned_tokens": payload.get("budget", {}).get("response_tokens"),
+                "token_estimator": ESTIMATOR,
+                "response_budget_truncated": payload.get("truncated"),
+                "result_limit_truncated": observation.get("result_limit_truncated"),
+                "snippet_truncated": (
+                    any(hit["snippet_truncated"] for hit in payload["results"]) if code == 200 else None
+                ),
+                "zero_results": result_count == 0 if code == 200 else None,
+                "status_code": code,
+                "error": error,
+            }, observation.get("repos"), client_info)
+    return code, payload
 
 
 # --------------------------------------------------------------------------

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="640" viewBox="0 0 900 640" role="img" aria-labelledby="t d">
+<title id="t">How a citegrep query is answered</title><desc id="d">A query goes through four tiers: symbol names, BM25 full text with fallbacks, trigram substrings and file paths. Results are merged, cut to a 2,400-token budget and returned with repo, path, line range, symbol, branch and commit.</desc>
+<style>text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif} .mono{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace} .bg{fill:#ffffff} .panel{fill:#f6f8fa} .card{fill:#ffffff} .ln{stroke:#d0d7de} .t{fill:#1f2328} .m{fill:#59636e} .a{fill:#257de0} .as{stroke:#257de0} .asoft{fill:#e7f1fd} .rg{fill:#f47230} .grid{stroke:#eaeef2} .zone{stroke:#257de0} .arrow{stroke:#59636e;fill:none} .ah{fill:#59636e} @media (prefers-color-scheme: dark){ .bg{fill:#0d1117} .panel{fill:#161b22} .card{fill:#0d1117} .ln{stroke:#30363d} .t{fill:#e6edf3} .m{fill:#9198a1} .a{fill:#338ced} .as{stroke:#338ced} .asoft{fill:#132a45} .rg{fill:#e76624} .grid{stroke:#21262d} .zone{stroke:#338ced} .arrow{stroke:#9198a1;fill:none} .ah{fill:#9198a1} } </style>
+<rect class="bg ln" x="0.5" y="0.5" width="899" height="639" rx="12" stroke-width="1"/>
+<text class="t" x="28" y="42" font-size="20" font-weight="700" text-anchor="start">How a query is answered</text>
+<text class="m" x="28" y="66" font-size="13.5" font-weight="400" text-anchor="start">Four tiers, most precise first. Hits are merged, de-duplicated and cut to the token budget.</text>
+<rect class="asoft" x="28" y="88" width="300" height="36" rx="18" stroke-width="1"/>
+<text class="t mono" x="46" y="111" font-size="13" font-weight="400" text-anchor="start">repo_search(&quot;Command.AddCommand&quot;)</text>
+<path class="arrow" d="M178,124 L178,142" stroke-width="1.5"/>
+<polygon class="ah" points="178,142 173.5,134 182.5,134"/>
+<rect class="panel ln" x="28" y="144" width="560" height="74" rx="10" stroke-width="1"/>
+<circle class="a" cx="52" cy="166" r="11"/>
+<text x="52" y="170.5" font-size="12" font-weight="700" text-anchor="middle" fill="#ffffff">1</text>
+<text class="t" x="72" y="171" font-size="14" font-weight="600" text-anchor="start">Symbol names</text>
+<text class="m" x="572" y="171" font-size="11.5" font-weight="400" text-anchor="end">runs on: queries without spaces</text>
+<text class="m" x="72" y="194" font-size="12.5" font-weight="400" text-anchor="start">Exact name, then method name, then prefix, from an indexed</text>
+<text class="m" x="72" y="212" font-size="12.5" font-weight="400" text-anchor="start">table of definitions. The snippet starts at the definition.</text>
+<rect class="panel ln" x="28" y="228" width="560" height="92" rx="10" stroke-width="1"/>
+<circle class="a" cx="52" cy="250" r="11"/>
+<text x="52" y="254.5" font-size="12" font-weight="700" text-anchor="middle" fill="#ffffff">2</text>
+<text class="t" x="72" y="255" font-size="14" font-weight="600" text-anchor="start">Full text, BM25</text>
+<text class="m" x="572" y="255" font-size="11.5" font-weight="400" text-anchor="end">runs on: every query</text>
+<text class="m" x="72" y="278" font-size="12.5" font-weight="400" text-anchor="start">Code text plus split identifiers (BasicAuth → basic auth).</text>
+<text class="m" x="72" y="296" font-size="12.5" font-weight="400" text-anchor="start">Tests, examples and docs count half, so definitions win.</text>
+<text class="m" x="72" y="314" font-size="12.5" font-weight="400" text-anchor="start">No match? Dotted names retry as words, then any word (partial).</text>
+<rect class="panel ln" x="28" y="330" width="560" height="56" rx="10" stroke-width="1"/>
+<circle class="a" cx="52" cy="352" r="11"/>
+<text x="52" y="356.5" font-size="12" font-weight="700" text-anchor="middle" fill="#ffffff">3</text>
+<text class="t" x="72" y="357" font-size="14" font-weight="600" text-anchor="start">Trigram</text>
+<text class="m" x="572" y="357" font-size="11.5" font-weight="400" text-anchor="end">runs on: no spaces, nothing found yet</text>
+<text class="m" x="72" y="380" font-size="12.5" font-weight="400" text-anchor="start">Substring fallback: pre_call finds async_pre_call_hook.</text>
+<rect class="panel ln" x="28" y="396" width="560" height="56" rx="10" stroke-width="1"/>
+<circle class="a" cx="52" cy="418" r="11"/>
+<text x="52" y="422.5" font-size="12" font-weight="700" text-anchor="middle" fill="#ffffff">4</text>
+<text class="t" x="72" y="423" font-size="14" font-weight="600" text-anchor="start">Path</text>
+<text class="m" x="572" y="423" font-size="11.5" font-weight="400" text-anchor="end">runs on: no spaces, still under the limit</text>
+<text class="m" x="72" y="446" font-size="12.5" font-weight="400" text-anchor="start">File-name matches, at most 20.</text>
+<rect class="panel ln" x="624" y="144" width="248" height="92" rx="10" stroke-width="1"/>
+<text class="t" x="640" y="170" font-size="14" font-weight="600" text-anchor="start">Token budget</text>
+<text class="m" x="640" y="194" font-size="12.5" font-weight="400" text-anchor="start">2,400 tokens by default,</text>
+<text class="m" x="640" y="212" font-size="12.5" font-weight="400" text-anchor="start">estimated as characters ÷ 3</text>
+<path class="arrow" d="M588,181.0 H602" stroke-width="1.5"/>
+<path class="arrow" d="M588,274.0 H602" stroke-width="1.5"/>
+<path class="arrow" d="M588,358.0 H602" stroke-width="1.5"/>
+<path class="arrow" d="M588,424.0 H602" stroke-width="1.5"/>
+<path class="arrow" d="M602,181.0 V424.0" stroke-width="1.5"/>
+<path class="arrow" d="M602,190 L622,190" stroke-width="1.5"/>
+<polygon class="ah" points="622,190 614,185.5 614,194.5"/>
+<path class="arrow" d="M748,236 L748,262" stroke-width="1.5"/>
+<polygon class="ah" points="748,262 743.5,254 752.5,254"/>
+<rect class="asoft" x="624" y="264" width="248" height="112" rx="10" stroke-width="1"/>
+<text class="t" x="640" y="290" font-size="14" font-weight="600" text-anchor="start">Cited results</text>
+<text class="m" x="640" y="314" font-size="12.5" font-weight="400" text-anchor="start">up to 10 ranked snippets with</text>
+<text class="m" x="640" y="332" font-size="12.5" font-weight="400" text-anchor="start">line numbers, pinned to the</text>
+<text class="m" x="640" y="350" font-size="12.5" font-weight="400" text-anchor="start">commit they came from</text>
+<text class="t" x="28" y="492" font-size="14" font-weight="600" text-anchor="start">Anatomy of a result header</text>
+<rect class="panel ln" x="28" y="502" width="844" height="38" rx="8" stroke-width="1"/>
+<text class="a mono" x="44" y="526" font-size="13" font-weight="600" textLength="812" lengthAdjust="spacingAndGlyphs">== cobra:command.go:1281-1330 | window Command.AddCommand | v1.8.1@e94f6d0dd9a5 | symbol ==</text>
+<path class="arrow" d="M70.8,542 v6 H302.8 v-6" stroke-width="1.2"/>
+<text class="m" x="186.76923076923077" y="566" font-size="12" font-weight="400" text-anchor="middle">repo : path : line range</text>
+<path class="arrow" d="M329.5,542 v6 H552.6 v-6" stroke-width="1.2"/>
+<text class="m" x="441.0769230769231" y="566" font-size="12" font-weight="400" text-anchor="middle">chunk kind + symbol</text>
+<path class="arrow" d="M579.4,542 v6 H748.9 v-6" stroke-width="1.2"/>
+<text class="m" x="664.1538461538462" y="566" font-size="12" font-weight="400" text-anchor="middle">branch @ commit</text>
+<path class="arrow" d="M775.7,542 v6 H829.2 v-6" stroke-width="1.2"/>
+<text class="m" x="802.4615384615386" y="566" font-size="12" font-weight="400" text-anchor="middle">tier</text>
+</svg>

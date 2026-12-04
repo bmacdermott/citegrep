@@ -24,6 +24,28 @@ def _positive_int(text: str) -> int:
     return value
 
 
+def _commit_arg(text: str) -> str:
+    from citegrep.metrics import commit_id
+
+    revision = commit_id(text)
+    if revision is None:
+        raise argparse.ArgumentTypeError("expected a full Git commit ID")
+    return revision
+
+
+def _add_metrics_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--metrics-file", help="append private retrieval metrics to this local JSONL file")
+    parser.add_argument("--metrics-source-revision", type=_commit_arg, help="full source commit ID for metrics provenance")
+
+
+def _search_metrics(args: argparse.Namespace):
+    if not args.metrics_file:
+        return None
+    from citegrep.metrics import SearchMetrics
+
+    return SearchMetrics(args.metrics_file, args.metrics_source_revision)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="citegrep",
@@ -54,6 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", default=None, help="1-50 (default 10)")
     p.add_argument("--max-snippet-tokens", default=None, help="1-500 (default 150)")
     p.add_argument("--json", action="store_true", help="print the raw JSON payload")
+    _add_metrics_args(p)
 
     p = sub.add_parser("serve", help="serve the index over MCP stdio or HTTP")
     mode = p.add_mutually_exclusive_group(required=True)
@@ -72,6 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--legacy-sse", action="store_true", help="answer GET /mcp with an SSE stream for old clients")
     p.add_argument("--access-log", action="store_true", help="log HTTP requests to stderr")
+    _add_metrics_args(p)
 
     p = sub.add_parser("status", help="print index metadata as JSON")
     p.add_argument("--db", required=True)
@@ -111,7 +135,7 @@ def cmd_query(args: argparse.Namespace) -> int:
         "limit": args.limit,
         "max_snippet_tokens": args.max_snippet_tokens,
     }
-    code, payload = run_search(args.db, params)
+    code, payload = run_search(args.db, params, metrics=_search_metrics(args))
     if code != 200:
         sys.stderr.write(format_error(code, payload) + "\n")
         if args.json:
@@ -139,6 +163,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_serve(args: argparse.Namespace) -> int:
     db_path = os.path.abspath(os.path.expanduser(args.db))
     status_path = os.path.abspath(os.path.expanduser(args.status)) if args.status else None
+    metrics = _search_metrics(args)
     if args.stdio:
         from citegrep.http_server import check_database
         from citegrep.stdio_server import serve_stdio
@@ -147,7 +172,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         if problem:
             sys.stderr.write("citegrep: cannot serve: %s\n" % problem)
             return EXIT_FAILURE
-        return serve_stdio(db_path, status_path)
+        return serve_stdio(db_path, status_path, metrics=metrics)
 
     from citegrep.http_server import DEFAULT_BIND, ServerConfig, serve_http
 
@@ -162,6 +187,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         bind_addresses=tuple(args.bind or [DEFAULT_BIND]),
         legacy_sse=args.legacy_sse,
         access_log=args.access_log,
+        metrics=metrics,
     )
     return serve_http(config, args.port)
 

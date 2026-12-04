@@ -13,7 +13,9 @@ Hardening:
   before anything is read; a missing one gets 411, a malformed one 400;
 * ``GET /mcp`` returns 405 (no long-lived SSE streams) unless
   ``--legacy-sse`` is set, and legacy streams are few and time-limited;
-* the database is opened read-only per request and no subprocess is run.
+* the database is opened read-only per request and no subprocess is run
+  while answering requests (with ``--metrics-file``, the metrics logger asks
+  Git for the source commit once at start-up; see citegrep.metrics).
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ import threading
 import urllib.parse
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from citegrep import __version__
 from citegrep.mcp import (
@@ -52,6 +54,9 @@ from citegrep.search import (
     open_readonly,
     run_search,
 )
+
+if TYPE_CHECKING:
+    from citegrep.metrics import SearchMetrics
 
 MAX_BODY_BYTES = 64 * 1024
 DEFAULT_BIND = "127.0.0.1"
@@ -80,6 +85,7 @@ class ServerConfig:
     legacy_sse: bool = False
     access_log: bool = False
     sse_max_seconds: float = SSE_MAX_SECONDS
+    metrics: SearchMetrics | None = None
     _origins: frozenset = field(init=False, repr=False)
     _hosts: frozenset = field(init=False, repr=False)
 
@@ -312,7 +318,7 @@ class CitegrepHTTPServer(ThreadingHTTPServer):
         if ":" in address[0]:
             self.address_family = socket.AF_INET6
         self.config = config
-        self.mcp = McpServer(config.db_path, config.status_path)
+        self.mcp = McpServer(config.db_path, config.status_path, metrics=config.metrics, transport="mcp_http")
         self.stop_event = threading.Event()
         self.sse_slots = threading.BoundedSemaphore(SSE_MAX_STREAMS)
         super().__init__(address, Handler)
@@ -465,7 +471,7 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/repo_search":
             query = urllib.parse.urlsplit(self.path).query
             params = {k: v[0] for k, v in urllib.parse.parse_qs(query, keep_blank_values=True).items()}
-            code, payload = run_search(self.server.config.db_path, params)
+            code, payload = self._search(params)
             self._send_json(code, payload)
         elif route == "/mcp":
             if self.server.config.legacy_sse:
@@ -514,6 +520,10 @@ class Handler(BaseHTTPRequestHandler):
         status["endpoints"] = {"mcp": "/mcp", "openapi": "/openapi.json", "search": "/repo_search"}
         self._send_json(200, status)
 
+    def _search(self, params: dict) -> tuple[int, dict]:
+        config = self.server.config
+        return run_search(config.db_path, params, metrics=config.metrics, transport="http")
+
     def _post_search(self, body: bytes) -> None:
         params: dict = {}
         if body.strip():
@@ -531,7 +541,7 @@ class Handler(BaseHTTPRequestHandler):
         query = urllib.parse.urlsplit(self.path).query
         for key, values in urllib.parse.parse_qs(query, keep_blank_values=True).items():
             params.setdefault(key, values[0])
-        code, payload = run_search(self.server.config.db_path, params)
+        code, payload = self._search(params)
         self._send_json(code, payload)
 
     def _post_mcp(self, body: bytes) -> None:

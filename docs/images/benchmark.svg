@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="626" viewBox="0 0 900 626" role="img" aria-labelledby="t d">
+<title id="t">citegrep vs rg: right definition in the top 5</title><desc id="d">Top-5 hit counts per repository. Tuned: httpx 11/12 vs 8/12, cobra 10/12 vs 7/12, express 9/12 vs 7/12, disko 8/11 vs 4/11. Held out: bubbletea 11/12 vs 7/12, ky 7/10 vs 6/10, neofetch 9/10 vs 7/10.</desc>
+<style>text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif} .mono{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace} .bg{fill:#ffffff} .panel{fill:#f6f8fa} .card{fill:#ffffff} .ln{stroke:#d0d7de} .t{fill:#1f2328} .m{fill:#59636e} .a{fill:#257de0} .as{stroke:#257de0} .asoft{fill:#e7f1fd} .rg{fill:#f47230} .grid{stroke:#eaeef2} .zone{stroke:#257de0} .arrow{stroke:#59636e;fill:none} .ah{fill:#59636e} @media (prefers-color-scheme: dark){ .bg{fill:#0d1117} .panel{fill:#161b22} .card{fill:#0d1117} .ln{stroke:#30363d} .t{fill:#e6edf3} .m{fill:#9198a1} .a{fill:#338ced} .as{stroke:#338ced} .asoft{fill:#132a45} .rg{fill:#e76624} .grid{stroke:#21262d} .zone{stroke:#338ced} .arrow{stroke:#9198a1;fill:none} .ah{fill:#9198a1} } </style>
+<rect class="bg ln" x="0.5" y="0.5" width="899" height="625" rx="12" stroke-width="1"/>
+<text class="t" x="28" y="42" font-size="20" font-weight="700" text-anchor="start">Right definition in the top 5 results</text>
+<text class="m" x="28" y="66" font-size="13.5" font-weight="400" text-anchor="start">79 queries across 7 public repositories, citegrep vs. a single rg search</text>
+<rect class="a" x="28" y="86" width="12" height="12" rx="3"/>
+<text class="t" x="46" y="97" font-size="13" font-weight="600" text-anchor="start">citegrep</text>
+<rect class="rg" x="138" y="86" width="12" height="12" rx="3"/>
+<text class="t" x="156" y="97" font-size="13" font-weight="600" text-anchor="start">rg</text>
+<line class="grid" x1="200.0" y1="124" x2="200.0" y2="522" stroke-width="1"/>
+<text class="m" x="200.0" y="540" font-size="11.5" font-weight="400" text-anchor="middle">0%</text>
+<line class="grid" x1="353.0" y1="124" x2="353.0" y2="522" stroke-width="1"/>
+<text class="m" x="353.0" y="540" font-size="11.5" font-weight="400" text-anchor="middle">25%</text>
+<line class="grid" x1="506.0" y1="124" x2="506.0" y2="522" stroke-width="1"/>
+<text class="m" x="506.0" y="540" font-size="11.5" font-weight="400" text-anchor="middle">50%</text>
+<line class="grid" x1="659.0" y1="124" x2="659.0" y2="522" stroke-width="1"/>
+<text class="m" x="659.0" y="540" font-size="11.5" font-weight="400" text-anchor="middle">75%</text>
+<line class="grid" x1="812.0" y1="124" x2="812.0" y2="522" stroke-width="1"/>
+<text class="m" x="812.0" y="540" font-size="11.5" font-weight="400" text-anchor="middle">100%</text>
+<text class="m" x="28" y="154" font-size="11" font-weight="700" text-anchor="start" letter-spacing="0.5">USED TO TUNE RANKING</text>
+<text class="t" x="28" y="182" font-size="13.5" font-weight="600" text-anchor="start">httpx</text>
+<text class="m" x="28" y="199" font-size="11.5" font-weight="400" text-anchor="start">Python</text>
+<path class="a" d="M200,172 H757.0 a4,4 0 0 1 4,4 V180 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="769.0" y="182.5" font-size="12" font-weight="600" text-anchor="start">11/12</text>
+<path class="rg" d="M200,186 H604.0 a4,4 0 0 1 4,4 V194 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="616.0" y="196.5" font-size="12" font-weight="400" text-anchor="start">8/12</text>
+<text class="t" x="28" y="228" font-size="13.5" font-weight="600" text-anchor="start">cobra</text>
+<text class="m" x="28" y="245" font-size="11.5" font-weight="400" text-anchor="start">Go</text>
+<path class="a" d="M200,218 H706.0 a4,4 0 0 1 4,4 V226 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="718.0" y="228.5" font-size="12" font-weight="600" text-anchor="start">10/12</text>
+<path class="rg" d="M200,232 H553.0 a4,4 0 0 1 4,4 V240 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="565.0" y="242.5" font-size="12" font-weight="400" text-anchor="start">7/12</text>
+<text class="t" x="28" y="274" font-size="13.5" font-weight="600" text-anchor="start">express</text>
+<text class="m" x="28" y="291" font-size="11.5" font-weight="400" text-anchor="start">JavaScript</text>
+<path class="a" d="M200,264 H655.0 a4,4 0 0 1 4,4 V272 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="667.0" y="274.5" font-size="12" font-weight="600" text-anchor="start">9/12</text>
+<path class="rg" d="M200,278 H553.0 a4,4 0 0 1 4,4 V286 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="565.0" y="288.5" font-size="12" font-weight="400" text-anchor="start">7/12</text>
+<text class="t" x="28" y="320" font-size="13.5" font-weight="600" text-anchor="start">disko</text>
+<text class="m" x="28" y="337" font-size="11.5" font-weight="400" text-anchor="start">Nix</text>
+<path class="a" d="M200,310 H641.090909090909 a4,4 0 0 1 4,4 V318 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="653.090909090909" y="320.5" font-size="12" font-weight="600" text-anchor="start">8/11</text>
+<path class="rg" d="M200,324 H418.5454545454545 a4,4 0 0 1 4,4 V332 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="430.5454545454545" y="334.5" font-size="12" font-weight="400" text-anchor="start">4/11</text>
+<text class="m" x="28" y="372" font-size="11" font-weight="700" text-anchor="start" letter-spacing="0.5">HELD OUT: QUERIES WRITTEN AFTER TUNING</text>
+<text class="t" x="28" y="400" font-size="13.5" font-weight="600" text-anchor="start">bubbletea</text>
+<text class="m" x="28" y="417" font-size="11.5" font-weight="400" text-anchor="start">Go</text>
+<path class="a" d="M200,390 H757.0 a4,4 0 0 1 4,4 V398 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="769.0" y="400.5" font-size="12" font-weight="600" text-anchor="start">11/12</text>
+<path class="rg" d="M200,404 H553.0 a4,4 0 0 1 4,4 V412 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="565.0" y="414.5" font-size="12" font-weight="400" text-anchor="start">7/12</text>
+<text class="t" x="28" y="446" font-size="13.5" font-weight="600" text-anchor="start">ky</text>
+<text class="m" x="28" y="463" font-size="11.5" font-weight="400" text-anchor="start">TypeScript</text>
+<path class="a" d="M200,436 H624.4 a4,4 0 0 1 4,4 V444 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="636.4" y="446.5" font-size="12" font-weight="600" text-anchor="start">7/10</text>
+<path class="rg" d="M200,450 H563.2 a4,4 0 0 1 4,4 V458 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="575.2" y="460.5" font-size="12" font-weight="400" text-anchor="start">6/10</text>
+<text class="t" x="28" y="492" font-size="13.5" font-weight="600" text-anchor="start">neofetch</text>
+<text class="m" x="28" y="509" font-size="11.5" font-weight="400" text-anchor="start">shell</text>
+<path class="a" d="M200,482 H746.8 a4,4 0 0 1 4,4 V490 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="758.8" y="492.5" font-size="12" font-weight="600" text-anchor="start">9/10</text>
+<path class="rg" d="M200,496 H624.4 a4,4 0 0 1 4,4 V504 a4,4 0 0 1 -4,4 H200 z"/>
+<text class="t" x="636.4" y="506.5" font-size="12" font-weight="400" text-anchor="start">7/10</text>
+<text class="m" x="28" y="568" font-size="12" font-weight="400" text-anchor="start">rg got the definition pattern for exact names (class X, func (c *T) M) and one keyword for concept queries.</text>
+<text class="m" x="28" y="586" font-size="12" font-weight="400" text-anchor="start">Totals: citegrep 38/47 vs rg 26/47 on the tuning set; 27/32 vs 20/32 held out. Method: README, Benchmark.</text>
+</svg>
