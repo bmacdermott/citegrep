@@ -587,6 +587,12 @@ includes about 3 ms of process start-up).
 
 ### Do NOT use citegrep when:
 
+These limits are measured, not assumed: the [gauntlet](benchmarks/gauntlet/)
+runs 163 tasks chosen by fixed rules across the seven benchmark repositories,
+with predictions committed before the harness ran
+([predictions](benchmarks/gauntlet/PREDICTIONS.md),
+[results](benchmarks/gauntlet/RESULTS.md)). Six of seven predictions held.
+
 - **You are actively editing a single local repository in Claude Code, Codex, or your terminal.**
   Built-in ripgrep (`rg`) and `git grep` are already fast, zero-setup, and always
   reflect uncommitted edits on disk with zero indexing lag.
@@ -594,10 +600,24 @@ includes about 3 ms of process start-up).
   `rg 'class Foo'` or `rg 'def bar'` returns one line, while citegrep returns up
   to 10 ranked snippets. On httpx that is about 24 tokens for rg against about
   1,500 for citegrep (see the benchmark above).
-- **You need arbitrary regular expressions or exhaustive caller lists.**
-  FTS5 is not a regex engine, and citegrep intentionally truncates output at a
-  token budget. If you need every occurrence of `foo_bar` before a refactor, use
-  `rg` or an LSP (go-to-references).
+- **You need every occurrence of something.** Results are ranked and capped,
+  so citegrep returns about half the lines rg finds (median recall 0.35 at the
+  default limit of 10, 0.53 at the maximum of 50) while using more tokens
+  (1,603 and 2,390 against rg's 773). Before a refactor, use `rg` or an LSP
+  (go-to-references).
+- **You need a regular expression.** citegrep has no regex engine; a pattern
+  typed as a query is searched as plain words (median recall 0.00).
+- **You are searching for punctuation or operators** (`=>`, `::`, `&&`,
+  `2>&1`, `${`). The tokenizer drops punctuation, so these queries are refused
+  ("has no searchable terms"; recall 0.00 over 53 tasks).
+- **Case matters.** Search ignores case: most results for `Request` were
+  lines with `request` (median precision 0.20).
+- **The file is new, uncommitted, or left out of the index.** citegrep reads
+  Git repositories at their last indexed commit, and never sees files its
+  filters skip. (rg has its own blind spot: it skips hidden directories such
+  as `.github/` unless you pass `--hidden`.)
+- **You need one search in a repository that has no index yet.** Building the
+  index first made rg faster in all seven repositories.
 - **You need true semantic / conceptual search across different vocabularies.**
   Searching "retry backoff" will not match a file that only uses "exponential
   sleep loop"—if you genuinely need synonym/intent matching across prose or
