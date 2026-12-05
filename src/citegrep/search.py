@@ -471,6 +471,11 @@ def _path_hits(conn, params: SearchParams, term: str) -> list[dict]:
 SNIPPET_MARKER = "…"
 
 
+def numbered_line(number: int, text: str) -> str:
+    """One source line of a snippet or span: ``%5d| `` and the line's full text."""
+    return "%5d| %s" % (number, text)
+
+
 class Snippet(NamedTuple):
     text: str
     truncated: bool
@@ -489,7 +494,7 @@ def _render(lines: list[str], start_line: int, begin: int, max_chars: int) -> Sn
     tail_reserve = len(SNIPPET_MARKER) + 1
     i = begin
     while i < n:
-        line = "%5d| %s" % (start_line + i, lines[i])
+        line = numbered_line(start_line + i, lines[i])
         cost = len(line) + (1 if out else 0)
         if used + cost + (tail_reserve if i + 1 < n else 0) > max_chars:
             break

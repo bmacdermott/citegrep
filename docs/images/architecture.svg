@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="584" viewBox="0 0 900 584" role="img" aria-labelledby="t d">
-<title id="t">How citegrep works</title><desc id="d">Repositories are filtered, chunked, named and indexed into one SQLite file by citegrep index. citegrep serve opens that file read-only and answers MCP and OpenAPI clients without touching the repositories.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="708" viewBox="0 0 900 708" role="img" aria-labelledby="t d">
+<title id="t">How citegrep works</title><desc id="d">Repositories are filtered, chunked, named and indexed into one SQLite file by citegrep index. citegrep serve opens that file read-only; search never runs a subprocess and never touches the repositories. Span retrieval, off by default, runs read-only Git object commands (git cat-file, git ls-tree) only for repositories allowlisted with --span-repo, and only when that flag is given; history can hold secrets the HEAD index never saw, so keep it off for chat UIs.</desc>
 <style>text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif} .mono{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace} .bg{fill:#ffffff} .panel{fill:#f6f8fa} .card{fill:#ffffff} .ln{stroke:#d0d7de} .t{fill:#1f2328} .m{fill:#59636e} .a{fill:#257de0} .as{stroke:#257de0} .asoft{fill:#e7f1fd} .rg{fill:#f47230} .grid{stroke:#eaeef2} .zone{stroke:#257de0} .arrow{stroke:#59636e;fill:none} .ah{fill:#59636e} @media (prefers-color-scheme: dark){ .bg{fill:#0d1117} .panel{fill:#161b22} .card{fill:#0d1117} .ln{stroke:#30363d} .t{fill:#e6edf3} .m{fill:#9198a1} .a{fill:#338ced} .as{stroke:#338ced} .asoft{fill:#132a45} .rg{fill:#e76624} .grid{stroke:#21262d} .zone{stroke:#338ced} .arrow{stroke:#9198a1;fill:none} .ah{fill:#9198a1} } </style>
-<rect class="bg ln" x="0.5" y="0.5" width="899" height="583" rx="12" stroke-width="1"/>
+<rect class="bg ln" x="0.5" y="0.5" width="899" height="707" rx="12" stroke-width="1"/>
 <text class="t" x="28" y="42" font-size="20" font-weight="700" text-anchor="start">How citegrep works</text>
 <text class="m" x="28" y="66" font-size="13.5" font-weight="400" text-anchor="start">Build a filtered SQLite snapshot of your repositories once, then serve it read-only to any MCP or OpenAPI client.</text>
 <rect class="panel ln" x="28" y="96" width="190" height="188" rx="10" stroke-width="1"/>
@@ -55,8 +55,8 @@
 <text class="m" x="800" y="262" font-size="11.5" font-weight="400" text-anchor="start">change</text>
 <rect class="card ln" x="278" y="338" width="404" height="142" rx="10" stroke-width="1"/>
 <text class="t mono" x="294" y="364" font-size="14" font-weight="600" text-anchor="start">citegrep serve</text>
-<text class="m" x="294" y="386" font-size="12" font-weight="400" text-anchor="start">opens index.db with mode=ro; no subprocesses while</text>
-<text class="m" x="294" y="403" font-size="12" font-weight="400" text-anchor="start">answering; never reads your working trees or .git</text>
+<text class="m" x="294" y="386" font-size="12" font-weight="400" text-anchor="start">search reads only index.db (mode=ro), never runs a</text>
+<text class="m" x="294" y="403" font-size="12" font-weight="400" text-anchor="start">subprocess, never reads your working trees or .git</text>
 <rect class="asoft" x="294" y="418" width="182" height="46" rx="8" stroke-width="1"/>
 <text class="t" x="308" y="438" font-size="12.5" font-weight="600" text-anchor="start">MCP over stdio</text>
 <text class="m mono" x="308" y="455" font-size="11" font-weight="400" text-anchor="start">repo_search, repo_status</text>
@@ -76,6 +76,17 @@
 <polygon class="ah" points="220,374 228,369.5 228,378.5"/>
 <path class="arrow" d="M577,464 L577,486 L240,486 L240,452 L220,452" stroke-width="1.5"/>
 <polygon class="ah" points="220,452 228,447.5 228,456.5"/>
-<text class="m" x="28" y="530" font-size="12.5" font-weight="400" text-anchor="start">Every result is cited:  repo : path : line range  ·  symbol  ·  branch@commit  ·  how it matched</text>
-<text class="m" x="28" y="554" font-size="12.5" font-weight="400" text-anchor="start">Optional: --metrics-file appends one private JSONL record per search (counts and hashes, no query or code text).</text>
+<rect class="card ln" x="262" y="512" width="610" height="112" rx="12" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text class="m" x="278" y="536" font-size="11.5" font-weight="700" text-anchor="start" letter-spacing="0.6">SPAN RETRIEVAL · OFF BY DEFAULT</text>
+<text class="m mono" x="856" y="536" font-size="11.5" font-weight="400" text-anchor="end">source_span  ·  citegrep span</text>
+<text class="m" x="278" y="560" font-size="12" font-weight="400" text-anchor="start">Exact lines of one file at any full commit SHA, whole lines only, secret filter applied.</text>
+<text class="m" x="278" y="578" font-size="12" font-weight="400" text-anchor="start">Runs read-only Git object commands (git cat-file, git ls-tree), only for repos</text>
+<text class="m" x="278" y="596" font-size="12" font-weight="400" text-anchor="start">allowlisted with --span-repo NAME=PATH, and only when that flag is given.</text>
+<text class="t" x="278" y="614" font-size="12" font-weight="600" text-anchor="start">History can hold secrets the HEAD index never saw: keep it off for chat UIs.</text>
+<path class="arrow" d="M28,262 L14,262 L14,568 L260,568" stroke-width="1.5" stroke-dasharray="4 4"/>
+<polygon class="ah" points="260,568 252,563.5 252,572.5"/>
+<path class="arrow" d="M650,512 L650,482" stroke-width="1.5" stroke-dasharray="4 4"/>
+<polygon class="ah" points="650,482 645.5,490 654.5,490"/>
+<text class="m" x="28" y="660" font-size="12.5" font-weight="400" text-anchor="start">Every result is cited:  repo : path : line range  ·  symbol  ·  branch@commit  ·  how it matched</text>
+<text class="m" x="28" y="684" font-size="12.5" font-weight="400" text-anchor="start">Optional: --metrics-file appends one private JSONL record per search (counts and hashes, no query or code text).</text>
 </svg>

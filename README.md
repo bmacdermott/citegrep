@@ -9,6 +9,10 @@ ranked, line-numbered, commit-cited, token-budgeted snippets over:
 - MCP over Streamable HTTP (`/mcp`),
 - an OpenAPI 3.0.3 tool server (`/openapi.json`, `/repo_search`) for Open WebUI.
 
+Optionally, and off by default, it can also return the exact lines a citation
+points to, at any commit, straight from Git (`citegrep span`, MCP
+`source_span`; see [Exact source spans](#exact-source-spans-off-by-default)).
+
 It is one small Python package with **zero dependencies**: Python 3.11+ and the
 `sqlite3` module that ships with it (FTS5 with the trigram tokenizer, SQLite
 3.34 or newer). No vector database, no embeddings, no GPU, no API keys.
@@ -77,10 +81,11 @@ citegrep index <path> [<path>...] --db <index.db> [--repo-name NAME] [--config r
                [--status status.json] [--force] [--max-file-bytes 4194304] [--fts-max-bytes 1048576]
 citegrep query <query> --db <index.db> [--repo R] [--path-glob G] [--extension E]
                [--limit 10] [--max-snippet-tokens 150] [--json]
-citegrep serve --db <index.db> --stdio
+citegrep serve --db <index.db> --stdio [--span-repo NAME=PATH]
 citegrep serve --db <index.db> --http [--bind 127.0.0.1] [--port 8890] [--status status.json]
-               [--allowed-origin ORIGIN] [--allowed-host HOST] [--legacy-sse]
+               [--allowed-origin ORIGIN] [--allowed-host HOST] [--legacy-sse] [--span-repo NAME=PATH]
 citegrep status --db <index.db> [--status status.json]
+citegrep span <repo> <commit> <path> <start_line> <end_line> --span-repo NAME=PATH [--json]
 ```
 
 `--config repos.json` indexes several repositories in one build. Relative paths
@@ -182,11 +187,16 @@ lies inside the window's `start_line`–`end_line`. `snippet_truncated` is true
 exactly when `shown` is `null` or does not cover that whole window.
 
 **4. Read-only serving with filtering before indexing.** The server opens the
-database with SQLite's `mode=ro` (plus `query_only`), runs no subprocesses while
-answering requests, and reads no files except the database and the optional
-status file (with metrics enabled, it also appends to its private metrics log
-and asks Git once at start-up for its own source commit). It never needs
-your working trees or `.git` directories. Before anything is indexed, citegrep
+database with SQLite's `mode=ro` (plus `query_only`). Search never runs a
+subprocess: `repo_search` and `repo_status` read no files except the database
+and the optional status file (with metrics enabled, the server also appends to
+its private metrics log and asks Git once at start-up for its own source
+commit). Span retrieval runs read-only Git object commands (`git cat-file` and
+`git ls-tree`), only for repositories allowlisted with `--span-repo`, and only
+when that flag is given; it is off by default (see
+[Exact source spans](#exact-source-spans-off-by-default)). Without
+`--span-repo`, the server never needs your working trees or `.git`
+directories. Before anything is indexed, citegrep
 skips denied directories (`.git`, `node_modules`, `dist`, `vendor`, `secrets`,
 ...), symlinks, binary files, empty files, oversized files, key and dotenv
 files, archives and media. It also drops any whole file that looks like it contains
@@ -223,11 +233,116 @@ skip the rebuild unless you pass `--force`.
 - **Plain directories** are read from disk and recorded as `branch="local"`,
   `commit="untracked"`.
 
+## Exact source spans (off by default)
+
+Search returns ranked windows of the indexed `HEAD`. To dereference a citation
+such as `repo@commit:path:start-end` instead, citegrep can read the exact lines
+of one file at any commit from the Git object store:
+
+```console
+$ citegrep span --span-repo fixture=~/src/fixture \
+    fixture 53a8a33582ff896058f8d28a44f4fdb19e7e2b1f app.py 59 61
+== fixture@53a8a33582ff896058f8d28a44f4fdb19e7e2b1f:app.py:59-61 | blob 6dd0169b3714bfae377dd79a303e672bdd881ee1 | 120 line(s) | complete ==
+   59| line 59 of v1
+   60| line 60 of v1
+   61| line 61 of v1
+```
+
+Span retrieval is **disabled** unless you pass `--span-repo NAME=PATH`
+(repeatable) to `serve` or `span`. That list is the allowlist: the caller names
+a repository, and its path comes only from your flags, never from the caller.
+The index stores repository names and commits but not their locations, and span
+retrieval never reads it (`citegrep span` takes no `--db`). With
+`--span-repo`, `serve` (stdio or HTTP `/mcp`) lists a third MCP tool,
+`source_span`, whose `repo` input is limited to the allowlisted names. It is
+not in the OpenAPI document.
+
+**Inputs.** `repo` (an allowlisted name), `commit` (a full lowercase hex
+commit ID: 40 characters, or 64 in SHA-256 repositories created with
+`git init --object-format=sha256`; refs and abbreviated IDs are refused), `path` (relative to
+the repository root, for example `src/app.py`), and `start_line` and
+`end_line` (1-based, inclusive).
+
+**Output.** A header naming the repository, commit, path, range, blob SHA and
+the file's total line count, then each line in the snippet format of
+`repo_search` (`%5d| text`). `citegrep span --json` prints the same as JSON:
+`repo`, `commit`, `path`, `blob`, `total_lines`, `final_newline`,
+`start_line`, `end_line`, `shown`, `complete`, `bytes` and `lines` (a list of
+`{"line": n, "text": ...}`). Line *n* is line *n* of
+`git show <commit>:<path>`: lines are split on `\n` only, and each line's text
+is its exact bytes as UTF-8, with a `\r` before the `\n` and a leading BOM
+kept. A span is returned whole or not at all, so `complete` is always `true`,
+`shown` always equals the requested range, and the `…` omission marker never
+appears. (Search also treats a lone `\r` as a line break, so in a file with
+old Mac line endings its line numbers differ from Git's and from spans.)
+Repeated calls with the same arguments return identical bytes.
+
+**Size cap.** At most **1,000 lines or 256 KiB (262,144 bytes)** of source
+text, counted as the span's bytes in the file, line endings included,
+whichever limit comes first. A larger span is refused with `span_too_large`,
+never cut. Files over 4 MiB are refused (`file_too_large`) before they are
+read.
+
+**Errors.** Every failure is a typed error with no file content: an MCP result
+with `isError: true` and the text `source_span error [<code>]: <message>`, or
+for the CLI the same line on stderr (`--json` also prints
+`{"error": "<code>", "message": ...}`) and exit status 2 (1 for `git_error`).
+
+| Code | Meaning |
+|---|---|
+| `span_disabled` | No `--span-repo` was given |
+| `invalid_argument` | An argument is missing, has the wrong type, or is not one of the five inputs |
+| `unknown_repo` | `repo` is not on the allowlist |
+| `invalid_commit` | `commit` is not a full lowercase hex commit ID (40 characters, or 64 for SHA-256) |
+| `invalid_path` | `path` is empty, absolute, over 4,096 characters, contains a control character such as a newline, or has an empty, `.` or `..` component |
+| `invalid_range` | `start_line` is below 1 or above `end_line` |
+| `span_too_large` | Over 1,000 lines or 262,144 bytes |
+| `excluded_path` | The file name (dotenv, key and keystore files, databases, archives, media, binaries) or a `secrets/` directory is denied by the secret filter's name rules |
+| `unknown_commit` | The commit is not in the object store, or the object is not a commit |
+| `path_not_found` | Nothing exists at `path` in that commit |
+| `not_a_file` | `path` is a directory, symlink or submodule in that commit |
+| `file_too_large` | The file is over 4 MiB |
+| `binary_file` | The file contains a NUL byte |
+| `secret_detected` | The file's content matches a secret pattern (nothing about it is returned, not even its length) |
+| `line_out_of_range` | `end_line` is past the file's last line (the error gives `total_lines`) |
+| `not_utf8` | A line in the span is not valid UTF-8 |
+| `git_error` | Git failed or timed out, or the allowlisted path is not a usable repository |
+
+**Read-only guarantees.**
+
+- Exactly three Git commands, each run as `git -C <allowlisted path>` without
+  a shell and with a 10-second timeout: `git cat-file --batch-check` (the
+  commit exists and is a commit), `git ls-tree --full-tree -z --long <commit> --
+  <path>` (the file's blob, mode and size) and `git cat-file blob <blob>`.
+- Every inherited `GIT_*` environment variable is removed, then
+  `GIT_NO_REPLACE_OBJECTS=1` (a `git replace` ref cannot swap in other
+  content), `GIT_LITERAL_PATHSPECS=1` (the path is never pathspec magic),
+  `GIT_NO_LAZY_FETCH=1` and `-c protocol.allow=never` (no network access, even
+  in a partial clone) are set.
+- Nothing is written, and the working tree, `HEAD` and the search index are
+  never read.
+- The secret filter is applied before anything is returned: the name rules
+  before any Git command runs, then the binary and secret-content rules on the
+  whole file, not just the requested lines.
+- Git's own error output, which can name the repository path, goes to the
+  server's stderr, never to the caller.
+
+> **Warning: history can contain secrets the HEAD index never saw.** The
+> search index reads only each repository's latest commit, but span retrieval
+> can reach any commit still in the object store, including commits no branch
+> points to. A file removed from `HEAD`, such as an accidentally committed
+> config backup, is still in history, and the secret filter does not recognize
+> every format. It is a safety net, not a guarantee. Allowlist only
+> repositories whose entire history you would show the client, and **do not
+> enable span retrieval for chat UIs such as Open WebUI**, or for any client
+> whose users should not read that history.
+
 ## MCP support
 
-citegrep exposes two tools: `repo_search` and `repo_status`. Both are annotated
-`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true` and
-`openWorldHint: false`, and both use JSON Schema 2020-12 input schemas. Tool
+citegrep exposes two tools: `repo_search` and `repo_status`, plus
+`source_span` when span retrieval is enabled with `--span-repo`. All are
+annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`
+and `openWorldHint: false`, and all use JSON Schema 2020-12 input schemas. Tool
 errors, such as a bad `limit` or an unusable query, come back as results with
 `isError: true`.
 
@@ -310,7 +425,8 @@ available. For a checkout (including an editable install, where the working
 tree is the running code), `citegrep_source_dirty` is `true` when the working
 tree differs from HEAD, untracked files included; it is `null` when unknown.
 Both are read once at start-up by running `git`, the only subprocess the server
-starts, and only when metrics are enabled without
+starts apart from span retrieval (which is off by default), and only when
+metrics are enabled without
 `--metrics-source-revision`. For a known build
 without provenance, pass `--metrics-source-revision FULL_COMMIT_ID` using the
 commit actually built. Otherwise the field is `null`.
@@ -462,8 +578,9 @@ includes about 3 ms of process start-up).
   came from.
 - **You want to expose repositories to chat UIs (like Open WebUI) or sandboxed agents safely.**
   The server opens a pre-filtered SQLite snapshot strictly read-only (`mode=ro`),
-  runs no subprocesses while answering requests, and never needs filesystem
-  access to your live working trees or `.git` directories.
+  search runs no subprocesses, and without `--span-repo` the server never needs
+  filesystem access to your live working trees or `.git` directories. Leave span
+  retrieval off for chat UIs: Git history can hold secrets the index never saw.
 - **You look up exact identifiers, dotted methods, or hyphenated filenames.**
   Unlike embedding search—which blurs `deploy_trees_sync_ff` into loosely related
   prose—`unicode61` with `_-.` kept inside tokens matches exact symbols cleanly.

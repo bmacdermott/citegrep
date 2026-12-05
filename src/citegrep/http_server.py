@@ -57,6 +57,7 @@ from citegrep.search import (
 
 if TYPE_CHECKING:
     from citegrep.metrics import SearchMetrics
+    from citegrep.span import SpanReader
 
 MAX_BODY_BYTES = 64 * 1024
 DEFAULT_BIND = "127.0.0.1"
@@ -86,6 +87,8 @@ class ServerConfig:
     access_log: bool = False
     sse_max_seconds: float = SSE_MAX_SECONDS
     metrics: SearchMetrics | None = None
+    # MCP source_span; None (the default) leaves span retrieval off.
+    span: SpanReader | None = None
     _origins: frozenset = field(init=False, repr=False)
     _hosts: frozenset = field(init=False, repr=False)
 
@@ -328,7 +331,9 @@ class CitegrepHTTPServer(ThreadingHTTPServer):
         if ":" in address[0]:
             self.address_family = socket.AF_INET6
         self.config = config
-        self.mcp = McpServer(config.db_path, config.status_path, metrics=config.metrics, transport="mcp_http")
+        self.mcp = McpServer(
+            config.db_path, config.status_path, metrics=config.metrics, transport="mcp_http", span=config.span
+        )
         self.stop_event = threading.Event()
         self.sse_slots = threading.BoundedSemaphore(SSE_MAX_STREAMS)
         super().__init__(address, Handler)

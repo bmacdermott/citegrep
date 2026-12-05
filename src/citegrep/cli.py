@@ -1,4 +1,4 @@
-"""Command line: ``citegrep index | query | serve | status``."""
+"""Command line: ``citegrep index | query | serve | status | span``."""
 
 from __future__ import annotations
 
@@ -44,6 +44,28 @@ def _search_metrics(args: argparse.Namespace):
     from citegrep.metrics import SearchMetrics
 
     return SearchMetrics(args.metrics_file, args.metrics_source_revision)
+
+
+def _add_span_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--span-repo",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="allow exact-span reads (read-only Git object commands) from the Git "
+        "repository at PATH under NAME (repeatable; off by default)",
+    )
+
+
+def _span_reader(args: argparse.Namespace):
+    """A SpanReader for the --span-repo allowlist, None when it is empty, or
+    a ValueError for a malformed entry. The span module (the only one that
+    runs Git for a request) is imported only when span retrieval is on."""
+    if not args.span_repo:
+        return None
+    from citegrep.span import SpanReader, parse_span_repos
+
+    return SpanReader(parse_span_repos(args.span_repo))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -96,10 +118,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--legacy-sse", action="store_true", help="answer GET /mcp with an SSE stream for old clients")
     p.add_argument("--access-log", action="store_true", help="log HTTP requests to stderr")
     _add_metrics_args(p)
+    _add_span_args(p)
 
     p = sub.add_parser("status", help="print index metadata as JSON")
     p.add_argument("--db", required=True)
     p.add_argument("--status", help="indexer status file to include")
+
+    p = sub.add_parser(
+        "span",
+        help="print exact lines of a file at a commit (Git object store; needs --span-repo)",
+        description="Print lines START_LINE-END_LINE of PATH at COMMIT in an allowlisted "
+        "repository, byte for byte as in 'git show COMMIT:PATH'. Reads only the Git "
+        "object store; never the working tree, HEAD or a search index.",
+    )
+    p.add_argument("repo", metavar="REPO", help="a NAME given with --span-repo")
+    p.add_argument("commit", metavar="COMMIT", help="full lowercase hex commit ID (40 characters, or 64 in SHA-256 repositories)")
+    p.add_argument("path", metavar="PATH", help="file path relative to the repository root")
+    p.add_argument("start_line", metavar="START_LINE", help="first line, 1-based")
+    p.add_argument("end_line", metavar="END_LINE", help="last line, inclusive")
+    p.add_argument("--json", action="store_true", help="print the JSON payload")
+    _add_span_args(p)
     return parser
 
 
@@ -160,10 +198,44 @@ def cmd_status(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_span(args: argparse.Namespace) -> int:
+    try:
+        reader = _span_reader(args)
+    except ValueError as exc:
+        sys.stderr.write("citegrep span: %s\n" % exc)
+        return EXIT_USAGE
+    from citegrep.span import format_span, format_span_error, run_span
+
+    ok, payload = run_span(reader, {
+        "repo": args.repo,
+        "commit": args.commit,
+        "path": args.path,
+        "start_line": args.start_line,
+        "end_line": args.end_line,
+    })
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    if ok:
+        if not args.json:
+            print(format_span(payload))
+        return EXIT_OK
+    sys.stderr.write(format_span_error(payload) + "\n")
+    return EXIT_FAILURE if payload["error"] == "git_error" else EXIT_USAGE
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     db_path = os.path.abspath(os.path.expanduser(args.db))
     status_path = os.path.abspath(os.path.expanduser(args.status)) if args.status else None
     metrics = _search_metrics(args)
+    try:
+        span = _span_reader(args)
+    except ValueError as exc:
+        sys.stderr.write("citegrep serve: %s\n" % exc)
+        return EXIT_USAGE
+    if span is not None:
+        sys.stderr.write(
+            "citegrep: source_span enabled for %s (read-only Git object reads)\n" % ", ".join(span.names)
+        )
     if args.stdio:
         from citegrep.http_server import check_database
         from citegrep.stdio_server import serve_stdio
@@ -172,7 +244,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         if problem:
             sys.stderr.write("citegrep: cannot serve: %s\n" % problem)
             return EXIT_FAILURE
-        return serve_stdio(db_path, status_path, metrics=metrics)
+        return serve_stdio(db_path, status_path, metrics=metrics, span=span)
 
     from citegrep.http_server import DEFAULT_BIND, ServerConfig, serve_http
 
@@ -188,11 +260,12 @@ def cmd_serve(args: argparse.Namespace) -> int:
         legacy_sse=args.legacy_sse,
         access_log=args.access_log,
         metrics=metrics,
+        span=span,
     )
     return serve_http(config, args.port)
 
 
-COMMANDS = {"index": cmd_index, "query": cmd_query, "serve": cmd_serve, "status": cmd_status}
+COMMANDS = {"index": cmd_index, "query": cmd_query, "serve": cmd_serve, "status": cmd_status, "span": cmd_span}
 
 
 def main(argv: list[str] | None = None) -> int:

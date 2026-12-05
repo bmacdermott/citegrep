@@ -3,7 +3,8 @@
 
     python docs/images/build.py [--terminal-output FILE]
 
-* architecture.svg  - index build path and read-only serve path
+* architecture.svg  - index build path, read-only serve path and the
+                      optional span path (the exact subprocess boundary)
 * query-flow.svg    - the four search tiers and the anatomy of a result
 * terminal.svg      - real `citegrep query` output (pass a captured file;
                       without one the checked-in capture is reused)
@@ -122,7 +123,7 @@ def badge(cx, cy, n):
 # --------------------------------------------------------------------------
 
 def architecture() -> str:
-    W, H = 900, 584
+    W, H = 900, 708
     b: list[str] = []
     b.append(text(28, 42, "How citegrep works", size=20, weight=700))
     b.append(text(28, 66, "Build a filtered SQLite snapshot of your repositories once, then serve it "
@@ -181,8 +182,8 @@ def architecture() -> str:
     # serve box
     b.append(box(278, 338, 404, 142, "card ln"))
     b.append(text(294, 364, "citegrep serve", size=14, weight=600, mono=True))
-    b.append(text(294, 386, "opens index.db with mode=ro; no subprocesses while", "m", 12))
-    b.append(text(294, 403, "answering; never reads your working trees or .git", "m", 12))
+    b.append(text(294, 386, "search reads only index.db (mode=ro), never runs a", "m", 12))
+    b.append(text(294, 403, "subprocess, never reads your working trees or .git", "m", 12))
     b.append(box(294, 418, 182, 46, "asoft", 8))
     b.append(text(308, 438, "MCP over stdio", size=12.5, weight=600))
     b.append(text(308, 455, "repo_search, repo_status", "m", 11, mono=True))
@@ -202,14 +203,34 @@ def architecture() -> str:
     b += arrow([(294, 441), (256, 441), (256, 374), (220, 374)])
     b += arrow([(577, 464), (577, 486), (240, 486), (240, 452), (220, 452)])
 
-    b.append(text(28, 530, "Every result is cited:  repo : path : line range  ·  symbol  ·  "
+    # --- optional span path: the only Git calls made to answer a request ----
+    b.append(f'<rect class="card ln" x="262" y="512" width="610" height="112" rx="12" '
+             f'stroke-width="1.5" stroke-dasharray="6 5"/>')
+    b.append(text(278, 536, "SPAN RETRIEVAL · OFF BY DEFAULT", "m", 11.5, weight=700,
+                  extra=' letter-spacing="0.6"'))
+    b.append(text(856, 536, "source_span  ·  citegrep span", "m", 11.5, anchor="end", mono=True))
+    span_lines = [
+        "Exact lines of one file at any full commit SHA, whole lines only, secret filter applied.",
+        "Runs read-only Git object commands (git cat-file, git ls-tree), only for repos",
+        "allowlisted with --span-repo NAME=PATH, and only when that flag is given.",
+        "History can hold secrets the HEAD index never saw: keep it off for chat UIs.",
+    ]
+    for j, ln in enumerate(span_lines):
+        b.append(text(278, 560 + 18 * j, ln, "t" if j == 3 else "m", 12, weight=600 if j == 3 else 400))
+    b += arrow([(28, 262), (14, 262), (14, 568), (260, 568)], dashed=True)
+    b += arrow([(650, 512), (650, 482)], dashed=True)
+
+    b.append(text(28, 660, "Every result is cited:  repo : path : line range  ·  symbol  ·  "
                   "branch@commit  ·  how it matched", "m", 12.5))
-    b.append(text(28, 554, "Optional: --metrics-file appends one private JSONL record per search "
+    b.append(text(28, 684, "Optional: --metrics-file appends one private JSONL record per search "
                   "(counts and hashes, no query or code text).", "m", 12.5))
     return svg(W, H, "How citegrep works",
                "Repositories are filtered, chunked, named and indexed into one SQLite file by "
-               "citegrep index. citegrep serve opens that file read-only and answers MCP and "
-               "OpenAPI clients without touching the repositories.", b)
+               "citegrep index. citegrep serve opens that file read-only; search never runs a "
+               "subprocess and never touches the repositories. Span retrieval, off by default, "
+               "runs read-only Git object commands (git cat-file, git ls-tree) only for "
+               "repositories allowlisted with --span-repo, and only when that flag is given; "
+               "history can hold secrets the HEAD index never saw, so keep it off for chat UIs.", b)
 
 
 # --------------------------------------------------------------------------

@@ -19,6 +19,7 @@ from citegrep.mcp import PARSE_ERROR, PROTOCOL_LATEST, McpServer, error_response
 
 if TYPE_CHECKING:
     from citegrep.metrics import SearchMetrics
+    from citegrep.span import SpanReader
 
 
 def serve_stdio(
@@ -28,12 +29,13 @@ def serve_stdio(
     stdout: BinaryIO | None = None,
     *,
     metrics: SearchMetrics | None = None,
+    span: SpanReader | None = None,
 ) -> int:
     proto_in = stdin if stdin is not None else sys.stdin.buffer
     proto_out = stdout if stdout is not None else sys.stdout.buffer
     saved_stdout = sys.stdout
     sys.stdout = sys.stderr
-    server = McpServer(db_path, status_path, metrics=metrics, transport="mcp_stdio")
+    server = McpServer(db_path, status_path, metrics=metrics, transport="mcp_stdio", span=span)
     sys.stderr.write("citegrep: MCP stdio server ready (db=%s)\n" % db_path)
     sys.stderr.flush()
     session_version: str | None = None
