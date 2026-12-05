@@ -172,7 +172,7 @@ def build_openapi(server_url: str | None = None) -> dict:
         "type": "object",
         "required": [
             "repo", "path", "branch", "commit", "kind", "symbol", "start_line",
-            "end_line", "match", "score", "snippet", "snippet_truncated", "tokens", "bytes",
+            "end_line", "match", "score", "snippet", "snippet_truncated", "shown", "tokens", "bytes",
         ],
         "properties": {
             "repo": {"type": "string"},
@@ -190,6 +190,16 @@ def build_openapi(server_url: str | None = None) -> dict:
             "score": _nullable({"type": "number"}),
             "snippet": {"type": "string"},
             "snippet_truncated": {"type": "boolean"},
+            "shown": _nullable({
+                "type": "array",
+                "items": {"type": "integer", "minimum": 1},
+                "minItems": 2,
+                "maxItems": 2,
+                "description": (
+                    "First and last line number (1-based, inclusive) of the source lines "
+                    "shown in the snippet, each complete; null when no whole line fit the budget."
+                ),
+            }),
             "tokens": {"type": "integer", "description": "Snippet size in tokens (%s)." % ESTIMATOR},
             "bytes": {"type": "integer", "description": "Size of the whole chunk in bytes."},
         },

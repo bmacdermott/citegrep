@@ -156,12 +156,30 @@ which lines a result cites.
 
 **3. Token budgets measured at three characters per token.** Budgets are
 estimated as `chars/3`, which tracks the cl100k tokenizer closely on real code
-and errs on the safe side. Snippets default to 150 tokens (maximum 500) and are
-cut at whole lines, each prefixed with its 1-based line number, with a trailing
-`…` line when cut. When the matching line would fall outside the budget, the
-snippet starts just above it instead. A whole response is capped at 2,400
-tokens: once the next result would go over, citegrep stops and sets
-`truncated: true`.
+and errs on the safe side. Snippets default to 150 tokens (maximum 500) and
+never exceed their budget. They are cut at whole lines only. When the matching
+line would fall outside the budget, the snippet starts just above it instead.
+A whole response is capped at 2,400 tokens: once the next result would go
+over, citegrep stops and sets `truncated: true`.
+
+Each snippet line, separated by `\n` (and only `\n`), is exactly one of two
+forms:
+
+- **A source line:** the 1-based line number right-aligned in five columns, then
+  `| `, then the line's complete text, byte for byte (`%5d| text`). A line is
+  shown whole or not at all; it is never shortened.
+- **The omission marker:** a line that is exactly `…` (U+2026), with no number.
+  It stands for one or more lines of the result's window that are not shown: at
+  the start (the snippet begins below the window's first line), at the end, or
+  in place of everything when not even the first line to show fits the budget.
+
+The marker cannot be mistaken for source. Every source line starts with its
+number and `| `, so a source line whose text is `…` (or ends in `…`) appears as
+`   12| …`, never as a bare `…`. Each result in the JSON also gives `shown`: the
+first and last line numbers of the source lines in its snippet, as
+`[first, last]`, or `null` when no whole line fit the budget. `shown` always
+lies inside the window's `start_line`–`end_line`. `snippet_truncated` is true
+exactly when `shown` is `null` or does not cover that whole window.
 
 **4. Read-only serving with filtering before indexing.** The server opens the
 database with SQLite's `mode=ro` (plus `query_only`), runs no subprocesses while

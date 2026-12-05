@@ -246,7 +246,7 @@ class IdentifierSearchTest(unittest.TestCase):
             conn.close()
         for hit in search(self.db, "basic auth header"):
             body = "\n".join(line.split("| ", 1)[1] for line in hit["snippet"].split("\n")
-                             if "| " in line and not line.endswith("| …"))
+                             if line != "…")
             for line in body.split("\n"):
                 self.assertIn(line, FILES[hit["path"]])
 

@@ -216,8 +216,7 @@ class NonPythonSearchTest(unittest.TestCase):
     def test_go_dotted_method_and_snippet_starts_at_definition(self):
         top = self.search("Command.AddCommand")[0]
         self.assertEqual((top["path"], top["symbol"], top["match"]), ("command.go", "Command.AddCommand", "symbol"))
-        lines = [ln for ln in top["snippet"].split("\n") if "| " in ln]
-        self.assertTrue(lines[0].endswith("| …"), lines[0])  # skipped head of the window is marked
+        self.assertEqual(top["snippet"].split("\n")[0], "…")  # skipped head of the window is marked
         self.assertIn("func (c *Command) AddCommand", top["snippet"])
         self.assertNotIn("filler", top["snippet"])
         # citation still covers the whole window it came from

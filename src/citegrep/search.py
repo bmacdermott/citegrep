@@ -34,7 +34,7 @@ import re
 import sqlite3
 import time
 from urllib.parse import quote
-from typing import TYPE_CHECKING, Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping, NamedTuple
 
 from citegrep import SCHEMA_VERSION, __version__
 
@@ -464,34 +464,89 @@ def _path_hits(conn, params: SearchParams, term: str) -> list[dict]:
 # --------------------------------------------------------------------------
 
 
-def _marker(line_no: int) -> str:
-    return "%5d| …" % line_no
+# A line of a snippet is either a source line, ``"%5d| " % n`` followed by the
+# complete text of source line n, or this marker, which stands for one or more
+# omitted lines. Source lines always carry the number prefix, so no source line
+# (not even one whose text is "…") renders as the bare marker.
+SNIPPET_MARKER = "…"
 
 
-def _render(lines: list[str], start_line: int, begin: int, max_chars: int) -> tuple[str, bool, int]:
-    out: list[str] = []
-    if begin > 0:
-        out.append(_marker(start_line))
-    used = sum(len(x) + 1 for x in out)
-    i = begin
+class Snippet(NamedTuple):
+    text: str
+    truncated: bool
+    # 1-based, inclusive line numbers of the source lines in ``text``; None
+    # when the budget left room for no whole line.
+    shown: tuple[int, int] | None
+
+
+def _render(lines: list[str], start_line: int, begin: int, max_chars: int) -> Snippet:
+    """Whole lines from index ``begin`` while they fit in ``max_chars``. A
+    line that does not fit is never shown in part: it and everything after it
+    are replaced by one marker line, as is a skipped head (``begin > 0``)."""
     n = len(lines)
+    out = [SNIPPET_MARKER] if begin > 0 else []
+    used = len(SNIPPET_MARKER) if begin > 0 else 0
+    tail_reserve = len(SNIPPET_MARKER) + 1
+    i = begin
     while i < n:
         line = "%5d| %s" % (start_line + i, lines[i])
-        reserve = len(_marker(start_line + i + 1)) + 1 if i + 1 < n else 0
-        if used + len(line) + 1 + reserve - 1 > max_chars:
+        cost = len(line) + (1 if out else 0)
+        if used + cost + (tail_reserve if i + 1 < n else 0) > max_chars:
             break
         out.append(line)
-        used += len(line) + 1
+        used += cost
         i += 1
-    truncated = i < n
-    if truncated:
-        if i == begin:
-            prefix = "%5d| " % (start_line + i)
-            room = max_chars - used - len(prefix) - 1
-            out.append(prefix + lines[i][:room] + "…" if room > 0 else _marker(start_line + i))
-        else:
-            out.append(_marker(start_line + i))
-    return "\n".join(out), truncated, i
+    if i == begin:
+        return Snippet(SNIPPET_MARKER, True, None)
+    if i < n:
+        out.append(SNIPPET_MARKER)
+    return Snippet("\n".join(out), begin > 0 or i < n, (start_line + begin, start_line + i - 1))
+
+
+def _render_focused(lines: list[str], start_line: int, focus: int, floor: int, max_chars: int) -> Snippet:
+    """Start up to ``FOCUS_CONTEXT_LINES`` above line index ``focus``, but drop
+    context lines that would keep the focus line itself out of the budget."""
+    attempts = [
+        _render(lines, start_line, begin, max_chars)
+        for begin in range(max(floor, focus - FOCUS_CONTEXT_LINES), focus + 1)
+    ]
+    for snip in attempts:
+        if snip.shown is not None and snip.shown[1] >= start_line + focus:
+            return snip
+    return attempts[0]
+
+
+def render_snippet(
+    content: str,
+    start_line: int,
+    max_chars: int,
+    focus_terms: list[str] | None = None,
+    focus_line: int | None = None,
+) -> Snippet:
+    """Line-numbered snippet of at most ``max_chars`` characters, cut at whole
+    lines only. Each source line is ``%5d| text`` with its full text; omitted
+    lines are marked by a line that is exactly ``…`` (``SNIPPET_MARKER``).
+    When the first line mentioning a focus term (or the ``focus_line``
+    definition) would be cut off, the snippet starts just above that line
+    instead, with a leading marker for the skipped head. If not even the first
+    line to show fits, the snippet is the marker alone and ``shown`` is None."""
+    lines = content.split("\n")
+    if focus_line is not None and focus_line > start_line:
+        # Start at the definition (with a little context above it for doc
+        # comments) instead of the top of the window that contains it.
+        focus = min(focus_line - start_line, len(lines) - 1)
+        if focus - FOCUS_CONTEXT_LINES > 0:
+            return _render_focused(lines, start_line, focus, 1, max_chars)
+    snip = _render(lines, start_line, 0, max_chars)
+    if snip.truncated and focus_terms:
+        focus = next(
+            (i for i, line in enumerate(lines) if any(t in line.lower() for t in focus_terms)),
+            None,
+        )
+        shown_until = snip.shown[1] - start_line + 1 if snip.shown else 0
+        if focus is not None and focus > 0 and focus >= shown_until:
+            snip = _render_focused(lines, start_line, focus, 1, max_chars)
+    return snip
 
 
 def numbered_snippet(
@@ -501,29 +556,9 @@ def numbered_snippet(
     focus_terms: list[str] | None = None,
     focus_line: int | None = None,
 ) -> tuple[str, bool]:
-    """Line-numbered (``%5d| text``) snippet of at most ``max_chars``,
-    truncated on whole lines with a trailing ``…`` line. When the first line
-    mentioning a focus term would be cut off, the snippet starts just above
-    that line instead (a leading ``…`` line marks the skipped head)."""
-    lines = content.split("\n")
-    if focus_line is not None and focus_line > start_line:
-        # Start at the definition (with a little context above it for doc
-        # comments) instead of the top of the window that contains it.
-        begin = max(0, focus_line - start_line - FOCUS_CONTEXT_LINES)
-        if begin > 0:
-            snippet, _, _ = _render(lines, start_line, begin, max_chars)
-            return snippet, True
-    snippet, truncated, shown_until = _render(lines, start_line, 0, max_chars)
-    if truncated and focus_terms:
-        focus = next(
-            (i for i, line in enumerate(lines) if any(t in line.lower() for t in focus_terms)),
-            None,
-        )
-        if focus is not None and focus > 0 and focus >= shown_until:
-            begin = max(1, focus - FOCUS_CONTEXT_LINES)
-            snippet, truncated, _ = _render(lines, start_line, begin, max_chars)
-            truncated = True
-    return snippet, truncated
+    """``(text, truncated)`` of :func:`render_snippet`."""
+    snip = render_snippet(content, start_line, max_chars, focus_terms, focus_line)
+    return snip.text, snip.truncated
 
 
 def citation_header(hit: Mapping[str, Any]) -> str:
@@ -591,14 +626,14 @@ def search(conn: sqlite3.Connection, params: SearchParams, observation: dict | N
     response_tokens = 0
     truncated = False
     for hit in hits[: params.limit]:
-        snippet, snip_truncated = numbered_snippet(
+        snip = render_snippet(
             hit["content"],
             hit["start_line"],
             max_chars,
             None if hit["match"] == "symbol" else focus,
             hit.get("focus_line"),
         )
-        cost = estimate_tokens(citation_header(hit) + "\n" + snippet + "\n")
+        cost = estimate_tokens(citation_header(hit) + "\n" + snip.text + "\n")
         if response_tokens + cost > RESPONSE_TOKENS_BUDGET:
             truncated = True
             break
@@ -615,9 +650,10 @@ def search(conn: sqlite3.Connection, params: SearchParams, observation: dict | N
                 "end_line": hit["end_line"],
                 "match": hit["match"],
                 "score": hit["score"],
-                "snippet": snippet,
-                "snippet_truncated": snip_truncated,
-                "tokens": estimate_tokens(snippet),
+                "snippet": snip.text,
+                "snippet_truncated": snip.truncated,
+                "shown": list(snip.shown) if snip.shown else None,
+                "tokens": estimate_tokens(snip.text),
                 "bytes": hit["bytes"],
             }
         )

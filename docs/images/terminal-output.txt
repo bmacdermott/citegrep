@@ -1,7 +1,7 @@
-repo_search "Command.AddCommand": 2 result(s), ~344 tokens (chars/3 estimate, budget 2400), index built 2026-12-04T16:47:22Z
+repo_search "Command.AddCommand": 2 result(s), ~354 tokens (chars/3 estimate, budget 2400), index built 2026-12-05T05:50:04Z
 
 == cobra:command.go:1281-1330 | window Command.AddCommand | v1.8.1@e94f6d0dd9a5 | symbol ==
- 1281| …
+…
  1304| 
  1305| // AddCommand adds one or more commands to this parent command.
  1306| func (c *Command) AddCommand(cmds ...*Command) {
@@ -13,7 +13,8 @@ repo_search "Command.AddCommand": 2 result(s), ~344 tokens (chars/3 estimate, bu
  1312| 		// update max lengths
  1313| 		usageLen := len(x.Use)
  1314| 		if usageLen > c.commandsMaxUseLen {
- 1315| …
+ 1315| 			c.commandsMaxUseLen = usageLen
+…
 
 == cobra:command_test.go:241-290 | window | v1.8.1@e94f6d0dd9a5 | content ==
   241| 
@@ -27,4 +28,5 @@ repo_search "Command.AddCommand": 2 result(s), ~344 tokens (chars/3 estimate, bu
   249| 	if _, err := executeCommand(rootCmd, ""); err != nil {
   250| 		t.Errorf("Root command must not fail: %+v", err)
   251| 	}
-  252| …
+  252| 
+…

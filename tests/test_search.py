@@ -18,6 +18,7 @@ from citegrep.search import (
     InvalidQueryError,
     SearchParams,
     format_results,
+    SNIPPET_MARKER,
     numbered_snippet,
     open_readonly,
     run_search,
@@ -224,15 +225,16 @@ class TokenBudgetTest(unittest.TestCase):
             self.assertLessEqual(len(snippet), 20 * CHARS_PER_TOKEN)
             self.assertLessEqual(hit["tokens"], 20)
             self.assertTrue(hit["snippet_truncated"])
-            self.assertTrue(snippet.endswith("…"))
+            self.assertTrue(snippet.endswith("\n" + SNIPPET_MARKER) or snippet == SNIPPET_MARKER)
             for line in snippet.split("\n"):
-                self.assertRegex(line, r"^\s*\d+\| ")
+                if line != SNIPPET_MARKER:
+                    self.assertRegex(line, r"^\s*\d+\| ")
 
     def test_s18_whole_line_truncation(self):
         content = "alpha line\nbeta line\ngamma line\ndelta line"
         snippet, truncated = numbered_snippet(content, 10, 43)
         self.assertTrue(truncated)
-        self.assertEqual(snippet, "   10| alpha line\n   11| beta line\n   12| …")
+        self.assertEqual(snippet, "   10| alpha line\n   11| beta line\n…")
         full, truncated = numbered_snippet(content, 10, 1000)
         self.assertFalse(truncated)
         self.assertEqual(full.split("\n")[-1], "   13| delta line")
