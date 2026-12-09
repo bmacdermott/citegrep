@@ -25,6 +25,7 @@ Guarantees:
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import os
@@ -88,17 +89,35 @@ SCHEMA_STATEMENTS = (
 )
 
 
+class _ChunkOwners:
+    """Finds the chunk a definition on a given line belongs to: the last
+    chunk (by start line, then position) that covers it. Windows overlap by
+    10 lines, so a definition in an overlap goes to the later window, where
+    it sits near the top with the most of its body below it.
+
+    Built once per file and answered by binary search. A linear scan per
+    definition made a file of many short definitions quadratic (a
+    64,000-line shell file took 4.5 s)."""
+
+    def __init__(self, chunks: list) -> None:
+        order = sorted(range(len(chunks)), key=lambda i: (chunks[i].start_line, i))
+        self._order = order
+        self._starts = [chunks[i].start_line for i in order]
+        self._ends = [chunks[i].end_line for i in order]
+
+    def owner(self, line: int) -> int | None:
+        # Chunks starting at or before ``line``, latest first. For windows
+        # the first or second one covers it.
+        pos = bisect.bisect_right(self._starts, line) - 1
+        while pos >= 0:
+            if self._ends[pos] >= line:
+                return self._order[pos]
+            pos -= 1
+        return None
+
+
 def _owning_chunk(chunks: list, line: int) -> int | None:
-    """Index of the chunk a definition on ``line`` belongs to: the last chunk
-    (by start line) that covers it. Windows overlap by 10 lines, so a
-    definition in an overlap goes to the later window, where it sits near the
-    top with the most of its body below it."""
-    owner = None
-    for i, chunk in enumerate(chunks):
-        if chunk.start_line <= line <= chunk.end_line:
-            if owner is None or chunk.start_line >= chunks[owner].start_line:
-                owner = i
-    return owner
+    return _ChunkOwners(chunks).owner(line)
 
 
 def symbol_keys(symbol: str) -> tuple[str, str]:
@@ -652,8 +671,9 @@ def _write_database(
                     if chunk.symbol:
                         symbol_rows.append((rowid, chunk.symbol, *symbol_keys(chunk.symbol),
                                             chunk.start_line))
+                owners = _ChunkOwners(chunks) if defs else None
                 for line, name in defs:
-                    owner = _owning_chunk(chunks, line)
+                    owner = owners.owner(line)
                     if owner is not None:
                         symbol_rows.append((first_id + owner, name, *symbol_keys(name), line))
                 if len(fts_rows) >= BATCH_ROWS:
