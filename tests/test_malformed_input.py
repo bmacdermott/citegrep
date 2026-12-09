@@ -100,6 +100,16 @@ class HttpMalformedInputTest(HttpServerCase):
         self.assertIn(b"-32700", response)
         self.assert_alive()
 
+    def test_dropped_connections_are_not_logged_as_errors(self):
+        import contextlib, io
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            try:
+                raise ConnectionResetError(104, "Connection reset by peer")
+            except ConnectionResetError:
+                self.server.handle_error(None, ("127.0.0.1", 1))
+        self.assertEqual(stderr.getvalue(), "")
+
     def test_idle_connections_cannot_exhaust_threads(self):
         before = threading.active_count()
         sockets = []

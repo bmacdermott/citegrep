@@ -352,6 +352,13 @@ class CitegrepHTTPServer(ThreadingHTTPServer):
             self.connection_slots.release()
             raise
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # A client that drops or times out its connection is routine, not a
+        # server error: no traceback per connection on the operator's stderr.
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         try:
             super().process_request_thread(request, client_address)
