@@ -20,7 +20,6 @@ Hardening:
 
 from __future__ import annotations
 
-import json
 import signal
 import socket
 import sys
@@ -30,7 +29,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any
 
-from citegrep import __version__
+from citegrep import __version__, jsonio
 from citegrep.mcp import (
     HEADER_MISMATCH,
     INVALID_REQUEST,
@@ -67,6 +66,10 @@ DEFAULT_ALLOWED_HOSTS = LOOPBACK_HOSTS | {"host.docker.internal"}
 SSE_KEEPALIVE_SECONDS = 15.0
 SSE_MAX_SECONDS = 300.0
 SSE_MAX_STREAMS = 8
+# Connections handled at once, each on its own thread. Beyond this a new
+# connection is closed at once instead of getting another thread, so a client
+# that opens sockets and never finishes a request cannot exhaust threads.
+MAX_CONNECTIONS = 64
 REQUEST_TIMEOUT_SECONDS = 30
 
 KNOWN_PATHS = ("/", "/openapi.json", "/repo_search", "/mcp")
@@ -101,15 +104,15 @@ class ServerConfig:
     def origin_allowed(self, origin: str | None) -> bool:
         if origin is None:
             return True  # not a browser request
-        normalized = _normalize_origin(origin)
-        if normalized in self._origins:
-            return True
-        parts = urllib.parse.urlsplit(normalized)
-        if parts.scheme not in ("http", "https"):
-            return False
         try:
+            normalized = _normalize_origin(origin)
+            if normalized in self._origins:
+                return True
+            parts = urllib.parse.urlsplit(normalized)
+            if parts.scheme not in ("http", "https"):
+                return False
             host = parts.hostname
-        except ValueError:
+        except ValueError:  # e.g. "http://[" (an unclosed IPv6 bracket)
             return False
         return host in LOOPBACK_HOSTS
 
@@ -336,7 +339,24 @@ class CitegrepHTTPServer(ThreadingHTTPServer):
         )
         self.stop_event = threading.Event()
         self.sse_slots = threading.BoundedSemaphore(SSE_MAX_STREAMS)
+        self.connection_slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         super().__init__(address, Handler)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self.connection_slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.connection_slots.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.connection_slots.release()
 
     def shutdown(self) -> None:
         self.stop_event.set()
@@ -392,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _send_json(self, code: int, payload: Any, extra: dict | None = None, close: bool = False) -> None:
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        body = jsonio.dumps(payload).encode("utf-8")
         self._send_bytes(code, body, extra=extra, close=close)
 
     def _error(self, code: int, message: str, close: bool = False, extra: dict | None = None) -> None:
@@ -430,7 +450,9 @@ class Handler(BaseHTTPRequestHandler):
             self._error(411, "Content-Length required", close=True)
             return None
         raw_length = raw_length.strip()
-        if not raw_length.isdigit():
+        # ASCII digits only (str.isdigit also accepts "²" and other digits
+        # int() rejects), and short enough that int() never refuses it.
+        if not (raw_length.isascii() and raw_length.isdigit() and len(raw_length) <= 12):
             self._error(400, "invalid Content-Length", close=True)
             return None
         length = int(raw_length)
@@ -543,9 +565,9 @@ class Handler(BaseHTTPRequestHandler):
         params: dict = {}
         if body.strip():
             try:
-                decoded = json.loads(body)
-            except (ValueError, UnicodeDecodeError):
-                self._error(400, "request body must be a JSON object")
+                decoded = jsonio.loads(body)
+            except jsonio.JsonInputError as exc:
+                self._error(400, "request body must be a JSON object (%s)" % exc)
                 return
             if not isinstance(decoded, dict):
                 self._error(400, "request body must be a JSON object")
@@ -561,9 +583,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post_mcp(self, body: bytes) -> None:
         try:
-            message = json.loads(body)
-        except (ValueError, UnicodeDecodeError):
-            self._send_json(400, error_response(None, PARSE_ERROR, "Parse error: body is not valid JSON"))
+            message = jsonio.loads(body)
+        except jsonio.JsonInputError as exc:
+            self._send_json(400, error_response(None, PARSE_ERROR, "Parse error: %s" % exc))
             return
         if not isinstance(message, dict):
             self._send_json(400, self.server.mcp.handle(message))
@@ -597,7 +619,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         accept = (self.headers.get("Accept") or "").lower()
         if "text/event-stream" in accept and "application/json" not in accept:
-            data = json.dumps(response, ensure_ascii=False)
+            data = jsonio.dumps(response)
             frame = ("event: message\ndata: %s\n\n" % data).encode("utf-8")
             self._send_bytes(
                 200,

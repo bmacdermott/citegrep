@@ -37,6 +37,7 @@ from urllib.parse import quote
 from typing import TYPE_CHECKING, Any, Mapping, NamedTuple
 
 from citegrep import SCHEMA_VERSION, __version__
+from citegrep.jsonio import has_surrogate
 
 if TYPE_CHECKING:
     from citegrep.metrics import SearchMetrics
@@ -144,6 +145,8 @@ def _str_param(raw: Any, name: str) -> str | None:
         return None
     if not isinstance(raw, str):
         raise ValidationError("%s must be a string" % name)
+    if has_surrogate(raw):
+        raise ValidationError("%s is not valid Unicode (unpaired surrogate)" % name)
     raw = raw.strip()
     if not raw:
         return None
@@ -161,6 +164,8 @@ def validate_params(raw: Mapping[str, Any]) -> SearchParams:
         query = str(query)
     if not isinstance(query, str) or not query.strip():
         raise ValidationError("missing required parameter: query")
+    if has_surrogate(query):
+        raise ValidationError("query is not valid Unicode (unpaired surrogate)")
     query = query.strip()
     if len(query) > MAX_QUERY_LEN:
         raise ValidationError("query too long (max %d chars)" % MAX_QUERY_LEN)
