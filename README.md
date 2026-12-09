@@ -99,7 +99,8 @@ are resolved against the config file:
 ```
 
 `citegrep index` prints a JSON build summary to stdout (files, chunks,
-`total_bytes`, and per-reason filter counts). Files dropped by the secret
+`total_bytes`, and per-reason filter counts; `filtered_encoding` counts files
+skipped because their path is not valid UTF-8). Files dropped by the secret
 rules are also listed by relative path in `filters.filtered_secret_files`
 (sorted; the matched text is never recorded), both per repository and in the
 top-level totals, where each path is prefixed with `<repo>:` when more than

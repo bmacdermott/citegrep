@@ -193,6 +193,11 @@ SECRET_PATTERNS = (
 )
 
 
+# Paths decoded with errors="surrogateescape" carry undecodable bytes as
+# lone surrogates.
+_SURROGATE = re.compile("[\udc80-\udcff]")
+
+
 @dataclass
 class FilterStats:
     """Why files were or were not indexed. All counters are file counts,
@@ -208,6 +213,9 @@ class FilterStats:
     filtered_binary: int = 0
     filtered_secret: int = 0
     filtered_special: int = 0
+    # Files whose path is not valid UTF-8 (a raw byte name on Linux). Such a
+    # path cannot be stored as SQLite text or returned as JSON.
+    filtered_encoding: int = 0
     # Relative paths of files dropped by the secret rules. Only the path is
     # kept, never the matched text.
     filtered_secret_files: list[str] = field(default_factory=list)
@@ -311,6 +319,9 @@ class FileFilter:
         if is_denied_name(parts[-1]):
             self.stats.filtered_name += 1
             return "denied_name"
+        if _SURROGATE.search(relpath):
+            self.stats.filtered_encoding += 1
+            return "encoding"
         if size > self.size_limit:
             self.stats.filtered_size += 1
             return "size"

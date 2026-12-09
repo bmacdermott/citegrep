@@ -355,3 +355,33 @@ class TempFileSafetyTest(TempDirTestCase):
         finally:
             os.umask(old)
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+
+
+class UndecodableFilenameTest(TempDirTestCase):
+    """A file name that is not UTF-8 is skipped and counted, not a crash
+    (v0.2.0 audit, 6)."""
+
+    def make_repo(self, name, use_git):
+        repo = self.path(name)
+        write(repo, "app.py", "def keep():\n    return 1\n")
+        with open(os.path.join(os.fsencode(repo), b"caf\xe9.py"), "wb") as fh:
+            fh.write(b"def latin1_name():\n    return 2\n")
+        os.makedirs(os.path.join(os.fsencode(repo), b"d\xff"))
+        with open(os.path.join(os.fsencode(repo), b"d\xff", b"inner.py"), "wb") as fh:
+            fh.write(b"def in_bad_dir():\n    return 3\n")
+        if use_git:
+            git(repo, "init", "-q")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "names")
+        return repo
+
+    def test_skipped_and_counted(self):
+        for use_git in (False, True):
+            with self.subTest(git=use_git):
+                repo = self.make_repo("repo-git" if use_git else "repo-dir", use_git)
+                db = self.path("index-%s.db" % use_git)
+                code, summary = build(repo, db)
+                self.assertEqual(code, 0, summary)
+                self.assertEqual(summary["filters"]["filtered_encoding"], 2)
+                self.assertEqual(chunk_paths(db), {"app.py"})
+                json.dumps(summary, ensure_ascii=False).encode("utf-8")
