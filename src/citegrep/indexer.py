@@ -32,6 +32,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -49,6 +50,7 @@ from citegrep.filter import (
     is_denied_name,
 )
 from citegrep.search import readonly_uri
+from citegrep.span import git_env as _hardened_git_env
 
 LOCAL_BRANCH = "local"
 UNTRACKED_COMMIT = "untracked"
@@ -222,31 +224,45 @@ def make_specs(
 
 
 # --------------------------------------------------------------------------
-# Git helpers (indexer only; the server never runs subprocesses)
+# Git helpers (indexer only; search never runs subprocesses)
 # --------------------------------------------------------------------------
 
 
+# Every Git command the indexer runs reads the local object store only, the
+# same way span retrieval does: inherited GIT_* variables are dropped,
+# `git replace` refs are ignored (the indexed content is the commit's real
+# tree, matching the commit it is cited with), a partial clone never fetches
+# a missing blob, and no transport is allowed.
+GIT_PREFIX = ("git", "-c", "protocol.allow=never")
+GIT_TIMEOUT_SECONDS = 120
+# Reading every blob of a large repository through one `cat-file --batch`.
+GIT_BATCH_TIMEOUT_SECONDS = 1800
+
+
 def _git_env() -> dict:
-    env = dict(os.environ)
-    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
-        env.pop(key, None)
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    env["LC_ALL"] = "C"
-    return env
+    return _hardened_git_env()
 
 
 def _git(root: str, *args: str) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
-            ["git", "-C", root, *args],
+            [*GIT_PREFIX, "-C", root, *args],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=_git_env(),
+            timeout=GIT_TIMEOUT_SECONDS,
             check=False,
         )
     except FileNotFoundError as exc:
         raise BuildError("git executable not found (needed for %s)" % root) from exc
+    except subprocess.TimeoutExpired:
+        raise BuildError("git %s timed out after %ds in %s" % (args[0], GIT_TIMEOUT_SECONDS, root)) from None
+
+
+def _partial_clone_message(root: str) -> str:
+    return ("%s: some blobs are not in the local object store (a partial clone?); "
+            "citegrep does not fetch. Fetch the blobs or use a full clone." % root)
 
 
 def git_head(root: str) -> tuple[str, str] | None:
@@ -360,6 +376,8 @@ def iter_git_files(source: RepoSource, ffilter: FileFilter) -> Iterator[tuple[st
     """Files of the HEAD commit, read from the object store."""
     listing = _git(source.root, "ls-tree", "-r", "-z", "--full-tree", "--long", source.commit)
     if listing.returncode != 0:
+        if b"promisor remote" in listing.stderr or b"lazy fetching disabled" in listing.stderr:
+            raise BuildError(_partial_clone_message(source.root))
         raise BuildError(
             "git ls-tree failed in %s: %s"
             % (source.root, listing.stderr.decode("utf-8", "replace").strip())
@@ -392,7 +410,7 @@ def iter_git_files(source: RepoSource, ffilter: FileFilter) -> Iterator[tuple[st
         return
     try:
         proc = subprocess.Popen(
-            ["git", "-C", source.root, "cat-file", "--batch"],
+            [*GIT_PREFIX, "-C", source.root, "cat-file", "--batch"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -401,20 +419,32 @@ def iter_git_files(source: RepoSource, ffilter: FileFilter) -> Iterator[tuple[st
     except FileNotFoundError as exc:
         raise BuildError("git executable not found (needed for %s)" % source.root) from exc
     assert proc.stdin is not None and proc.stdout is not None
+    watchdog = threading.Timer(GIT_BATCH_TIMEOUT_SECONDS, proc.kill)
+    watchdog.daemon = True
+    watchdog.start()
     try:
         for rel, oid in wanted:
             proc.stdin.write(oid.encode("ascii") + b"\n")
             proc.stdin.flush()
             header = proc.stdout.readline().split()
             if len(header) != 3 or header[1] != b"blob":
+                if not watchdog.is_alive():
+                    raise BuildError("git cat-file timed out after %ds in %s"
+                                     % (GIT_BATCH_TIMEOUT_SECONDS, source.root))
+                if header[-1:] == [b"missing"]:
+                    # A partial clone's absent blob is never fetched.
+                    raise BuildError(_partial_clone_message(source.root))
                 raise BuildError("git cat-file could not read %s (%s)" % (rel, oid))
             data = proc.stdout.read(int(header[2]))
+            if len(data) != int(header[2]):
+                raise BuildError("git cat-file returned a short read for %s" % rel)
             proc.stdout.read(1)  # trailing newline
             reason, text = ffilter.check_content(data, rel)
             if reason is None:
                 source.source_bytes += len(data)
                 yield rel, text
     finally:
+        watchdog.cancel()
         try:
             proc.stdin.close()
         except OSError:

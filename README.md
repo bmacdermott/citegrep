@@ -232,6 +232,11 @@ skip the rebuild unless you pass `--force`.
   `git ls-tree` and `git cat-file`), not from the working tree. Each snippet
   then matches the commit SHA it is cited with. Uncommitted and untracked
   changes are not indexed. Commit them and re-run `citegrep index`.
+  Indexing reads the local object store only, with the same isolation as
+  span retrieval: inherited `GIT_*` variables are dropped, `git replace`
+  refs are ignored (so the content is the commit's real tree), and there is
+  no network access. A partial clone whose blobs are not all present fails
+  with a clear error instead of fetching them.
 - **Plain directories** are read from disk and recorded as `branch="local"`,
   `commit="untracked"`.
 

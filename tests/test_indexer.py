@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import unittest
 from unittest import mock
 
@@ -271,3 +272,50 @@ class BuildSummaryTest(TempDirTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GitIsolationTest(TempDirTestCase):
+    """The indexer reads only the local object store (v0.2.0 audit, 8A/8B)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        if not git_available():
+            self.skipTest("git not available")
+        self.origin = self.path("origin")
+        os.makedirs(self.origin)
+        git(self.origin, "init", "-q")
+        write(self.origin, "app.py", "def original():\n    return 'committed'\n")
+        git(self.origin, "add", "-A")
+        git(self.origin, "commit", "-qm", "one")
+
+    def test_partial_clone_blobs_are_not_fetched(self):
+        git(self.origin, "config", "uploadpack.allowFilter", "true")
+        clone = self.path("clone")
+        git(self.tmp, "-c", "protocol.file.allow=always", "clone", "-q", "--no-checkout",
+            "--filter=blob:none", "file://" + self.origin, clone)
+        oid = git(self.origin, "rev-parse", "HEAD:app.py")
+        db = self.path("index.db")
+        code, summary = build(clone, db)
+        self.assertNotEqual(code, 0)
+        self.assertIn("does not fetch", json.dumps(summary))
+        self.assertFalse(os.path.exists(db))
+        # Still absent: nothing was fetched on the indexer's behalf.
+        probe = subprocess.run(["git", "-C", clone, "cat-file", "-e", oid],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
+        self.assertNotEqual(probe.returncode, 0)
+
+    def test_replace_refs_do_not_change_indexed_content(self):
+        write(self.origin, "app.py", "def replaced():\n    return 'not what was committed'\n")
+        fake_blob = git(self.origin, "hash-object", "-w", "app.py")
+        real_blob = git(self.origin, "rev-parse", "HEAD:app.py")
+        git(self.origin, "replace", real_blob, fake_blob)
+        git(self.origin, "checkout", "-q", "--", "app.py")
+        db = self.path("index.db")
+        code, summary = build(self.origin, db)
+        self.assertEqual(code, 0, summary)
+        conn = sqlite3.connect(db)
+        text = "\n".join(row[0] for row in conn.execute("SELECT content FROM fts"))
+        conn.close()
+        self.assertIn("original", text)
+        self.assertNotIn("not what was committed", text)
