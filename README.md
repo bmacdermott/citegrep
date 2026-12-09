@@ -214,8 +214,11 @@ summary. Over HTTP it binds `127.0.0.1` by default. To block DNS
 rebinding it answers 403 to any non-loopback `Origin` (unless allowed with
 `--allowed-origin`) and to any `Host` header other than loopback, a bound
 address, `host.docker.internal` or an `--allowed-host` value. It
-rejects request bodies over 64 KiB with 413, and does not hold long-lived SSE
-streams open unless you pass `--legacy-sse`.
+handles at most 64 connections at once (further connections are closed
+straight away), rejects request bodies over 64 KiB with 413, answers malformed
+input (a bad `Content-Length` or `Origin`, JSON nested over 64 levels, or an
+unpaired UTF-16 surrogate in a JSON string) with 400 instead of an error trace,
+and does not hold long-lived SSE streams open unless you pass `--legacy-sse`.
 
 **5. Atomic database swaps.** Each build writes a fresh database next to the
 target (`<db>.tmp.<pid>`), commits it in one transaction of parameterized
