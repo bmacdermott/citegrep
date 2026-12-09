@@ -72,7 +72,8 @@ ERROR_CODES = {
     "empty, '.' or '..' component",
     "invalid_range": "start_line is less than 1 or greater than end_line",
     "span_too_large": "the span is over %d lines or %d bytes" % (SPAN_MAX_LINES, SPAN_MAX_BYTES),
-    "excluded_path": "the file name, or a secrets/ directory, is denied by the secret filter",
+    "excluded_path": "the file name, or a secrets/ or .storage/ directory, is denied by the "
+    "secret filter",
     "unknown_commit": "the commit is not in the repository's object store, or is not a commit",
     "path_not_found": "nothing exists at path in that commit",
     "not_a_file": "path is a directory, symlink or submodule in that commit",
@@ -81,6 +82,8 @@ ERROR_CODES = {
     "secret_detected": "the file's content matches a secret pattern; no content is returned",
     "line_out_of_range": "end_line is past the file's last line",
     "not_utf8": "a line in the span is not valid UTF-8",
+    "unsafe_repo": "the allowlisted path is not a repository's top level, or its object store "
+    "borrows objects from another repository (objects/info/alternates)",
     "git_error": "git failed or timed out, or the allowlisted path is not a usable repository",
 }
 
@@ -198,6 +201,14 @@ def validate_span_args(raw: Any) -> tuple[str, str, str, int, int]:
 # --------------------------------------------------------------------------
 
 
+# One read-only query answering "is this path the repository itself, and
+# where is its alternates file?" (see SpanReader._check_repo).
+CHECK_REPO_ARGS = [
+    "rev-parse", "--is-bare-repository", "--is-inside-git-dir", "--show-prefix",
+    "--absolute-git-dir", "--git-path", "objects/info/alternates",
+]
+
+
 def git_env() -> dict:
     """The caller's environment minus every ``GIT_*`` variable, plus the
     variables that pin Git to plain, offline object reads."""
@@ -251,6 +262,41 @@ class SpanReader:
             )
             raise SpanError("git_error", "git %s failed (exit %d)" % (args[0], proc.returncode))
         return proc.stdout
+
+    def _check_repo(self, repo: str, root: str) -> None:
+        """Refuse a repository whose reads could reach beyond it.
+
+        * The allowlisted path must be the repository itself: the top level
+          of a work tree, or the git directory of a bare repository. A
+          subdirectory would otherwise let Git discover, and serve, the
+          whole enclosing repository.
+        * Its object store must not borrow from another one through
+          ``objects/info/alternates``: Git reads such objects transparently
+          and has no switch to turn the file off, so a commit known only to
+          a private repository could be read through this one.
+
+        Checked on every request, so a change after start-up is caught."""
+        lines = self._git(root, CHECK_REPO_ARGS).decode("utf-8", "surrogateescape").split("\n")
+        if len(lines) < 5:
+            raise SpanError("git_error", "git rev-parse gave unexpected output")
+        bare, in_git_dir, prefix, git_dir, alternates = lines[:5]
+        if bare == "true":
+            at_top = os.path.realpath(git_dir) == os.path.realpath(root)
+        else:
+            at_top = in_git_dir == "false" and prefix == ""
+        if not at_top:
+            raise SpanError("unsafe_repo", "repo %r is not allowlisted at its repository's top level "
+                            "(a work tree's top, or a bare repository's directory)" % repo)
+        alternates_file = os.path.join(root, alternates)
+        try:
+            with open(alternates_file, "rb") as fh:
+                if fh.read(4096).strip():
+                    raise SpanError("unsafe_repo", "repo %r borrows objects from another repository "
+                                    "(objects/info/alternates)" % repo)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            raise SpanError("unsafe_repo", "cannot check repo %r for alternates" % repo) from None
 
     def _check_commit(self, repo: str, root: str, commit: str) -> None:
         out = self._git(root, ["cat-file", "--batch-check"], stdin=commit.encode("ascii") + b"\n")
@@ -319,6 +365,7 @@ class SpanReader:
         if excluded_path_reason(path) is not None:
             raise SpanError("excluded_path", "%s is excluded by the secret filter" % path)
 
+        self._check_repo(repo, root)
         self._check_commit(repo, root, commit)
         blob, size = self._resolve_blob(root, commit, path, raw_path)
         if size > SPAN_MAX_FILE_BYTES:
@@ -331,21 +378,20 @@ class SpanReader:
         if find_secret(decode_text(data)) is not None:
             raise SpanError("secret_detected", "%s is excluded by the secret filter at commit %s" % (path, commit))
 
-        raw_lines = data.split(b"\n")
-        if raw_lines[-1] == b"":
-            raw_lines.pop()  # the final newline ends the last line; it does not start one
-        total = len(raw_lines)
+        # Locate the span by scanning for newlines rather than splitting the
+        # whole blob: a dense file near the size cap has over a million
+        # lines, and splitting it cost tens of MiB for a one-line request.
+        total = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
         if end > total:
             raise SpanError(
                 "line_out_of_range",
                 "%s has %d line(s) at commit %s; end_line %d is past the end" % (path, total, commit, end),
                 total_lines=total,
             )
-        selected = raw_lines[start - 1 : end]
+        begin = _line_offset(data, start)
+        finish = _line_offset(data, end + 1, begin, start)
         # The span's bytes in the blob, line endings included.
-        span_bytes = sum(len(line) + 1 for line in selected)
-        if end == total and not data.endswith(b"\n"):
-            span_bytes -= 1
+        span_bytes = finish - begin
         if span_bytes > SPAN_MAX_BYTES:
             raise SpanError(
                 "span_too_large",
@@ -353,6 +399,9 @@ class SpanReader:
                 max_lines=SPAN_MAX_LINES,
                 max_bytes=SPAN_MAX_BYTES,
             )
+        selected = data[begin:finish].split(b"\n")
+        if data[begin:finish].endswith(b"\n"):
+            selected.pop()  # the final newline ends the last line; it does not start one
         lines = []
         for number, line in enumerate(selected, start):
             try:
@@ -373,6 +422,28 @@ class SpanReader:
             "bytes": span_bytes,
             "lines": lines,
         }
+
+
+def _line_offset(data: bytes, line: int, offset: int = 0, at_line: int = 1) -> int:
+    """Byte offset where 1-based ``line`` starts (``len(data)`` past the end),
+    searching from ``offset``, the start of ``at_line``. Newlines are counted
+    a block at a time, so the cost is in C and no per-line objects exist."""
+    block = 1 << 16
+    remaining = line - at_line  # newlines still to pass
+    while remaining > 0:
+        chunk_end = min(offset + block, len(data))
+        found = data.count(b"\n", offset, chunk_end)
+        if found < remaining and chunk_end < len(data):
+            remaining -= found
+            offset = chunk_end
+            continue
+        for _ in range(remaining):
+            newline = data.find(b"\n", offset)
+            if newline < 0:
+                return len(data)
+            offset = newline + 1
+        return offset
+    return offset
 
 
 def run_span(reader: SpanReader | None, raw_args: Any) -> tuple[bool, dict]:

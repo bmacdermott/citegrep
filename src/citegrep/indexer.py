@@ -5,8 +5,9 @@ Guarantees:
 * **Parameterized writes only.** Rows go in through ``executemany()`` with
   bound parameters inside one transaction. No SQL text is ever assembled from
   file content, and no ``sqlite3`` CLI is involved.
-* **Atomic publish.** The database is built at ``<db>.tmp.<pid>`` next to the
-  target, committed, ``fsync``-ed, moved over ``<db>`` with ``os.replace``,
+* **Atomic publish.** The database is built inside a new, private directory
+  ``<db>.tmp.<random>/`` next to the target (so nothing an attacker planted
+  at a predictable name, such as a symlink, is ever opened), committed, ``fsync``-ed, moved over ``<db>`` with ``os.replace``,
   and the parent directory is ``fsync``-ed. Readers see the old index or the
   new one, never a half-built file.
 * **All or nothing.** If any repository fails to resolve, read or chunk, the
@@ -25,13 +26,17 @@ Guarantees:
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import os
 import sqlite3
 import stat
+import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -49,6 +54,7 @@ from citegrep.filter import (
     is_denied_name,
 )
 from citegrep.search import readonly_uri
+from citegrep.span import git_env as _hardened_git_env
 
 LOCAL_BRANCH = "local"
 UNTRACKED_COMMIT = "untracked"
@@ -86,17 +92,35 @@ SCHEMA_STATEMENTS = (
 )
 
 
+class _ChunkOwners:
+    """Finds the chunk a definition on a given line belongs to: the last
+    chunk (by start line, then position) that covers it. Windows overlap by
+    10 lines, so a definition in an overlap goes to the later window, where
+    it sits near the top with the most of its body below it.
+
+    Built once per file and answered by binary search. A linear scan per
+    definition made a file of many short definitions quadratic (a
+    64,000-line shell file took 4.5 s)."""
+
+    def __init__(self, chunks: list) -> None:
+        order = sorted(range(len(chunks)), key=lambda i: (chunks[i].start_line, i))
+        self._order = order
+        self._starts = [chunks[i].start_line for i in order]
+        self._ends = [chunks[i].end_line for i in order]
+
+    def owner(self, line: int) -> int | None:
+        # Chunks starting at or before ``line``, latest first. For windows
+        # the first or second one covers it.
+        pos = bisect.bisect_right(self._starts, line) - 1
+        while pos >= 0:
+            if self._ends[pos] >= line:
+                return self._order[pos]
+            pos -= 1
+        return None
+
+
 def _owning_chunk(chunks: list, line: int) -> int | None:
-    """Index of the chunk a definition on ``line`` belongs to: the last chunk
-    (by start line) that covers it. Windows overlap by 10 lines, so a
-    definition in an overlap goes to the later window, where it sits near the
-    top with the most of its body below it."""
-    owner = None
-    for i, chunk in enumerate(chunks):
-        if chunk.start_line <= line <= chunk.end_line:
-            if owner is None or chunk.start_line >= chunks[owner].start_line:
-                owner = i
-    return owner
+    return _ChunkOwners(chunks).owner(line)
 
 
 def symbol_keys(symbol: str) -> tuple[str, str]:
@@ -222,31 +246,45 @@ def make_specs(
 
 
 # --------------------------------------------------------------------------
-# Git helpers (indexer only; the server never runs subprocesses)
+# Git helpers (indexer only; search never runs subprocesses)
 # --------------------------------------------------------------------------
 
 
+# Every Git command the indexer runs reads the local object store only, the
+# same way span retrieval does: inherited GIT_* variables are dropped,
+# `git replace` refs are ignored (the indexed content is the commit's real
+# tree, matching the commit it is cited with), a partial clone never fetches
+# a missing blob, and no transport is allowed.
+GIT_PREFIX = ("git", "-c", "protocol.allow=never")
+GIT_TIMEOUT_SECONDS = 120
+# Reading every blob of a large repository through one `cat-file --batch`.
+GIT_BATCH_TIMEOUT_SECONDS = 1800
+
+
 def _git_env() -> dict:
-    env = dict(os.environ)
-    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
-        env.pop(key, None)
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    env["LC_ALL"] = "C"
-    return env
+    return _hardened_git_env()
 
 
 def _git(root: str, *args: str) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
-            ["git", "-C", root, *args],
+            [*GIT_PREFIX, "-C", root, *args],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=_git_env(),
+            timeout=GIT_TIMEOUT_SECONDS,
             check=False,
         )
     except FileNotFoundError as exc:
         raise BuildError("git executable not found (needed for %s)" % root) from exc
+    except subprocess.TimeoutExpired:
+        raise BuildError("git %s timed out after %ds in %s" % (args[0], GIT_TIMEOUT_SECONDS, root)) from None
+
+
+def _partial_clone_message(root: str) -> str:
+    return ("%s: some blobs are not in the local object store (a partial clone?); "
+            "citegrep does not fetch. Fetch the blobs or use a full clone." % root)
 
 
 def git_head(root: str) -> tuple[str, str] | None:
@@ -360,6 +398,8 @@ def iter_git_files(source: RepoSource, ffilter: FileFilter) -> Iterator[tuple[st
     """Files of the HEAD commit, read from the object store."""
     listing = _git(source.root, "ls-tree", "-r", "-z", "--full-tree", "--long", source.commit)
     if listing.returncode != 0:
+        if b"promisor remote" in listing.stderr or b"lazy fetching disabled" in listing.stderr:
+            raise BuildError(_partial_clone_message(source.root))
         raise BuildError(
             "git ls-tree failed in %s: %s"
             % (source.root, listing.stderr.decode("utf-8", "replace").strip())
@@ -371,6 +411,10 @@ def iter_git_files(source: RepoSource, ffilter: FileFilter) -> Iterator[tuple[st
             continue
         meta, _, raw_path = entry.partition(b"\t")
         mode, otype, oid, size = meta.decode("ascii").split()
+        if otype == "blob" and not size.isdigit():
+            # Newer Git prints the size of a blob missing from a partial
+            # clone as "BAD" (and exits 0) instead of failing.
+            raise BuildError(_partial_clone_message(source.root))
         rel = raw_path.decode("utf-8", "surrogateescape")
         parts = rel.split("/")
         denied = next((i for i, part in enumerate(parts[:-1]) if is_denied_dir(part)), None)
@@ -392,7 +436,7 @@ def iter_git_files(source: RepoSource, ffilter: FileFilter) -> Iterator[tuple[st
         return
     try:
         proc = subprocess.Popen(
-            ["git", "-C", source.root, "cat-file", "--batch"],
+            [*GIT_PREFIX, "-C", source.root, "cat-file", "--batch"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -401,20 +445,32 @@ def iter_git_files(source: RepoSource, ffilter: FileFilter) -> Iterator[tuple[st
     except FileNotFoundError as exc:
         raise BuildError("git executable not found (needed for %s)" % source.root) from exc
     assert proc.stdin is not None and proc.stdout is not None
+    watchdog = threading.Timer(GIT_BATCH_TIMEOUT_SECONDS, proc.kill)
+    watchdog.daemon = True
+    watchdog.start()
     try:
         for rel, oid in wanted:
             proc.stdin.write(oid.encode("ascii") + b"\n")
             proc.stdin.flush()
             header = proc.stdout.readline().split()
             if len(header) != 3 or header[1] != b"blob":
+                if not watchdog.is_alive():
+                    raise BuildError("git cat-file timed out after %ds in %s"
+                                     % (GIT_BATCH_TIMEOUT_SECONDS, source.root))
+                if header[-1:] == [b"missing"]:
+                    # A partial clone's absent blob is never fetched.
+                    raise BuildError(_partial_clone_message(source.root))
                 raise BuildError("git cat-file could not read %s (%s)" % (rel, oid))
             data = proc.stdout.read(int(header[2]))
+            if len(data) != int(header[2]):
+                raise BuildError("git cat-file returned a short read for %s" % rel)
             proc.stdout.read(1)  # trailing newline
             reason, text = ffilter.check_content(data, rel)
             if reason is None:
                 source.source_bytes += len(data)
                 yield rel, text
     finally:
+        watchdog.cancel()
         try:
             proc.stdin.close()
         except OSError:
@@ -516,21 +572,21 @@ def _fsync_dir(path: str) -> None:
         os.close(fd)
 
 
-def _remove_quietly(path: str) -> None:
-    for candidate in (path, path + "-journal", path + "-wal", path + "-shm"):
-        try:
-            os.remove(candidate)
-        except FileNotFoundError:
-            pass
-
-
 def write_json_atomic(path: str, payload: dict) -> None:
+    """Replace ``path`` with ``payload`` as JSON, atomically. The temporary
+    file gets a random name and is created exclusively (O_EXCL), so a
+    symlink planted at a predictable name cannot redirect the write."""
     path = os.path.abspath(path)
     parent = os.path.dirname(path)
     os.makedirs(parent, exist_ok=True)
-    tmp = "%s.tmp.%d" % (path, os.getpid())
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".tmp.", dir=parent)
     try:
-        with open(tmp, "w", encoding="utf-8") as fh:
+        # mkstemp creates the file 0600; keep the mode an ordinary new
+        # file would get (the server may read it as another user).
+        umask = os.umask(0)
+        os.umask(umask)
+        os.fchmod(fd, 0o666 & ~umask)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(payload, fh, indent=2, sort_keys=True)
             fh.write("\n")
             fh.flush()
@@ -622,8 +678,9 @@ def _write_database(
                     if chunk.symbol:
                         symbol_rows.append((rowid, chunk.symbol, *symbol_keys(chunk.symbol),
                                             chunk.start_line))
+                owners = _ChunkOwners(chunks) if defs else None
                 for line, name in defs:
-                    owner = _owning_chunk(chunks, line)
+                    owner = owners.owner(line)
                     if owner is not None:
                         symbol_rows.append((first_id + owner, name, *symbol_keys(name), line))
                 if len(fts_rows) >= BATCH_ROWS:
@@ -710,8 +767,8 @@ def build_index(
 
     parent = os.path.dirname(db_path)
     os.makedirs(parent, exist_ok=True)
-    tmp_path = "%s.tmp.%d" % (db_path, os.getpid())
-    _remove_quietly(tmp_path)
+    tmp_dir = tempfile.mkdtemp(prefix=os.path.basename(db_path) + ".tmp.", dir=parent)
+    tmp_path = os.path.join(tmp_dir, "index.db")
     built_at = utc_now()
     meta = {
         "schema_version": str(SCHEMA_VERSION),
@@ -733,13 +790,14 @@ def build_index(
         os.replace(tmp_path, db_path)
         _fsync_dir(parent)
     except (BuildError, OSError, sqlite3.Error) as exc:
-        _remove_quietly(tmp_path)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
         log("FAILED %s" % exc)
         log("aborting: %s left untouched" % db_path)
         return finish(1, "failed", fail_count=1, errors=[str(exc)])
     except BaseException:
-        _remove_quietly(tmp_path)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
         raise
+    shutil.rmtree(tmp_dir, ignore_errors=True)  # only SQLite's leftovers, if any
 
     totals = FilterStats()
     multi = len(sources) > 1

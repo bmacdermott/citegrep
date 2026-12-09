@@ -10,11 +10,10 @@ and the session-style ``2025-06-18`` / ``2025-11-25`` revisions
 
 from __future__ import annotations
 
-import json
 import sys
 from typing import TYPE_CHECKING, Any
 
-from citegrep import __version__
+from citegrep import __version__, jsonio
 
 if TYPE_CHECKING:
     from citegrep.metrics import SearchMetrics
@@ -263,9 +262,9 @@ class McpServer:
 
     def handle_raw(self, data: bytes | str, protocol_version: str | None = None) -> dict | None:
         try:
-            message = json.loads(data)
-        except (ValueError, UnicodeDecodeError):
-            return error_response(None, PARSE_ERROR, "Parse error: body is not valid JSON")
+            message = jsonio.loads(data)
+        except jsonio.JsonInputError as exc:
+            return error_response(None, PARSE_ERROR, "Parse error: %s" % exc)
         return self.handle(message, protocol_version)
 
     def handle(
@@ -372,7 +371,7 @@ class McpServer:
         elif name == "repo_status":
             try:
                 status = index_status(self.db_path, self.status_path)
-                result = tool_text_result(json.dumps(status, indent=2, ensure_ascii=False), False)
+                result = tool_text_result(jsonio.dumps(status, indent=2), False)
             except SearchError as exc:
                 result = tool_text_result("repo_status error (%d): %s" % (exc.status, exc), True)
         elif name == "source_span":

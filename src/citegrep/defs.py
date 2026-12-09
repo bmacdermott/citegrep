@@ -31,7 +31,7 @@ _GO = (
 )
 
 _JS = (
-    (re.compile(r"(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*(\w+)\s*\("), "{0}"),
+    (re.compile(r"(?:export\s++(?:default\s++)?)?(?:async\s++)?function\s*+\*?\s*+(\w+)\s*+\("), "{0}"),
     (re.compile(r"(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\s+(\w+)"), "{0}"),
     (re.compile(r"(?:module\.)?exports\.(\w+)\s*="), "{0}"),
     (re.compile(r"(\w+)\.prototype\.(\w+)\s*="), "{0}.{1}"),
@@ -54,8 +54,12 @@ _NIX = (
 )
 
 _SH = (
-    (re.compile(r"function\s+([A-Za-z_][\w\-]*)\s*(?:\(\s*\))?\s*\{?\s*$"), "{0}"),
-    (re.compile(r"([A-Za-z_][\w\-]*)\s*\(\s*\)\s*\{?\s*$"), "{0}"),
+    # Possessive quantifiers (*+, ++): a long run of spaces or word
+    # characters that does not end in a definition fails in linear time.
+    # The greedy forms backtracked cubically (a 1,600-character line took
+    # over four seconds).
+    (re.compile(r"function\s++([A-Za-z_][\w\-]*+)\s*+(?:\(\s*+\))?\s*+\{?\s*+$"), "{0}"),
+    (re.compile(r"([A-Za-z_][\w\-]*+)\s*+\(\s*+\)\s*+\{?\s*+$"), "{0}"),
 )
 
 _LANGS = {

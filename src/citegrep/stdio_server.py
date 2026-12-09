@@ -10,11 +10,11 @@ treated as stateless ``2026-07-28``."""
 
 from __future__ import annotations
 
-import json
 import sys
 from typing import TYPE_CHECKING, BinaryIO
 from uuid import uuid4
 
+from citegrep import jsonio
 from citegrep.mcp import PARSE_ERROR, PROTOCOL_LATEST, McpServer, error_response
 
 if TYPE_CHECKING:
@@ -46,10 +46,10 @@ def serve_stdio(
             if not line:
                 continue
             try:
-                message = json.loads(line)
-            except (ValueError, UnicodeDecodeError):
+                message = jsonio.loads(line)
+            except jsonio.JsonInputError as exc:
                 message = None
-                response = error_response(None, PARSE_ERROR, "Parse error: body is not valid JSON")
+                response = error_response(None, PARSE_ERROR, "Parse error: %s" % exc)
             else:
                 response = server.handle(message, session_version or PROTOCOL_LATEST, **metrics_context)
             if (
@@ -64,7 +64,7 @@ def serve_stdio(
                     metrics_context["client_info"] = params.get("clientInfo") if isinstance(params, dict) else None
             if response is None:
                 continue
-            data = json.dumps(response, ensure_ascii=False, separators=(",", ":"))
+            data = jsonio.dumps(response, separators=(",", ":"))
             proto_out.write(data.encode("utf-8") + b"\n")
             proto_out.flush()
     except (BrokenPipeError, KeyboardInterrupt):

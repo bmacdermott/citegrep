@@ -37,6 +37,9 @@ DENY_DIRS = frozenset(
         "coverage",
         "vendor",
         "secrets",
+        # Home Assistant's internal state: auth refresh tokens and integration
+        # credentials (core.config_entries) live here in plain JSON.
+        ".storage",
         ".mypy_cache",
         ".pytest_cache",
         ".ruff_cache",
@@ -46,7 +49,12 @@ DENY_DIRS = frozenset(
 
 # Exact basenames that are always denied (private SSH keys and friends).
 DENY_BASENAMES = frozenset(
-    {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".pgpass", ".htpasswd"}
+    {
+        "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".pgpass", ".htpasswd",
+        # Home Assistant (and ESPHome) keep passwords and API keys here as
+        # plain `name: value` lines that no content pattern can recognize.
+        "secrets.yaml", "secrets.yml",
+    }
 )
 
 # Lower-cased fnmatch patterns applied to the basename.
@@ -156,6 +164,7 @@ DSN_SCHEMES = (
     "postgresql",
     "mysql",
     "redis",
+    "rediss",
     "mongodb",
     "mssql",
     "amqp",
@@ -174,11 +183,19 @@ SECRET_PATTERNS = (
     ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}")),
     ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{22,}")),
     ("gitlab_token", re.compile(r"\bglpat-[A-Za-z0-9_\-]{20,}")),
-    ("slack_token", re.compile(r"\bxox[abprs]-[A-Za-z0-9\-]{10,}")),
+    ("slack_token", re.compile(r"\bxox[abceoprs]-[A-Za-z0-9\-]{10,}")),
     ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_\-]{35}")),
     ("sk_api_key", re.compile(r"\bsk-[A-Za-z0-9][A-Za-z0-9_\-]{19,}")),
-    ("private_key_block", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")),
+    ("stripe_live_key", re.compile(r"\b(?:sk|rk)_live_[0-9A-Za-z]{16,}")),
+    ("npm_token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
+    # PEM ("BEGIN RSA PRIVATE KEY") and OpenPGP armor ("BEGIN PGP PRIVATE KEY BLOCK").
+    ("private_key_block", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")),
 )
+
+
+# Paths decoded with errors="surrogateescape" carry undecodable bytes as
+# lone surrogates.
+_SURROGATE = re.compile("[\udc80-\udcff]")
 
 
 @dataclass
@@ -196,6 +213,9 @@ class FilterStats:
     filtered_binary: int = 0
     filtered_secret: int = 0
     filtered_special: int = 0
+    # Files whose path is not valid UTF-8 (a raw byte name on Linux). Such a
+    # path cannot be stored as SQLite text or returned as JSON.
+    filtered_encoding: int = 0
     # Relative paths of files dropped by the secret rules. Only the path is
     # kept, never the matched text.
     filtered_secret_files: list[str] = field(default_factory=list)
@@ -299,6 +319,9 @@ class FileFilter:
         if is_denied_name(parts[-1]):
             self.stats.filtered_name += 1
             return "denied_name"
+        if _SURROGATE.search(relpath):
+            self.stats.filtered_encoding += 1
+            return "encoding"
         if size > self.size_limit:
             self.stats.filtered_size += 1
             return "size"

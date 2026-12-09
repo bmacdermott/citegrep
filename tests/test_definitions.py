@@ -3,16 +3,18 @@ source/auxiliary path split, dotted-segment terms, and the no-match
 fallbacks."""
 
 import os
+import random
 import shutil
 import sqlite3
 import tempfile
+import time
 import unittest
 
 from _support import build, write
 
 from citegrep.chunker import chunk_file
 from citegrep.defs import find_definitions, is_auxiliary, language_for
-from citegrep.indexer import _owning_chunk
+from citegrep.indexer import _ChunkOwners, _owning_chunk
 from citegrep.search import run_search
 
 
@@ -156,6 +158,58 @@ class OwningChunkTest(unittest.TestCase):
         self.assertEqual(_owning_chunk(chunks, 10), 0)
         self.assertEqual(_owning_chunk(chunks, 45), 1)  # in both; later window wins
         self.assertIsNone(_owning_chunk(chunks, 500))
+
+    def test_matches_the_linear_rule_on_random_layouts(self):
+        from types import SimpleNamespace as Chunk
+        rng = random.Random(7)
+
+        def linear(chunks, line):
+            owner = None
+            for i, chunk in enumerate(chunks):
+                if chunk.start_line <= line <= chunk.end_line:
+                    if owner is None or chunk.start_line >= chunks[owner].start_line:
+                        owner = i
+            return owner
+
+        for _ in range(300):
+            chunks = []
+            for _ in range(rng.randint(0, 12)):
+                start = rng.randint(1, 80)
+                chunks.append(Chunk(start_line=start, end_line=start + rng.randint(0, 40)))
+            owners = _ChunkOwners(chunks)
+            for line in range(0, 130):
+                self.assertEqual(owners.owner(line), linear(chunks, line))
+
+
+class PathologicalInputTest(unittest.TestCase):
+    """Definition finding and indexing stay fast on hostile files (v0.2.0
+    audit, 5A/5B, plus the same backtracking in the JavaScript pattern)."""
+
+    def test_long_lines_do_not_backtrack(self):
+        n = 50_000
+        samples = {
+            "x.sh": ["function f" + " " * n + "x", "f" + " " * n + "(" + " " * n + ")" + " " * n + "x",
+                     "a" * n + "x"],
+            "x.js": ["function" + " " * n + "x", "export default async function" + "\t" * n + "x"],
+            "x.go": ["func" + " " * n + "x"],
+            "x.nix": ["a" + " " * n + "=" + " " * n + "x"],
+        }
+        for path, lines in samples.items():
+            for line in lines:
+                with self.subTest(path=path, line=line[:20]):
+                    started = time.perf_counter()
+                    find_definitions(path, line + "\n")
+                    self.assertLess(time.perf_counter() - started, 0.5)
+
+    def test_many_definitions_index_in_linear_time(self):
+        tmp = tempfile.mkdtemp(prefix="citegrep-defs-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        write(tmp, "repo/many.sh", "".join("f%d() {\n" % i for i in range(128_000)))
+        started = time.perf_counter()
+        code, summary = build(os.path.join(tmp, "repo"), os.path.join(tmp, "index.db"),
+                              fts_max_bytes=4 << 20)
+        self.assertEqual(code, 0, summary)
+        self.assertLess(time.perf_counter() - started, 6)
 
 
 GO_COMMAND = (

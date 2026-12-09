@@ -42,6 +42,7 @@ from _support import (
 
 from citegrep.mcp import McpServer, tool_definitions
 from citegrep.span import (
+    CHECK_REPO_ARGS,
     ERROR_CODES,
     SPAN_MAX_BYTES,
     SPAN_MAX_FILE_BYTES,
@@ -447,7 +448,99 @@ class TypedErrorTest(SpanRepoCase):
         self.assertEqual(payload["error"], "span_disabled")
         seen["span_disabled"] = payload
         seen["git_error"] = None  # test_git_error_on_unusable_repository
+        seen["unsafe_repo"] = None  # RepositoryBoundaryTest
         self.assertEqual(sorted(seen), sorted(ERROR_CODES))
+
+
+class RepositoryBoundaryTest(unittest.TestCase):
+    """Reads stay inside the allowlisted repository (v0.2.0 audit, 1A/1B)."""
+
+    def setUp(self) -> None:
+        if not git_available():
+            self.skipTest("git not available")
+        self.tmp = tempfile.mkdtemp(prefix="citegrep-boundary-")
+        # A private repository with a commit the public one never had.
+        self.private = os.path.join(self.tmp, "private")
+        os.makedirs(self.private)
+        git(self.private, "init", "-q")
+        write(self.private, "secret_plan.txt", "private roadmap\n")
+        git(self.private, "add", "-A")
+        git(self.private, "commit", "-qm", "private")
+        self.private_commit = git(self.private, "rev-parse", "HEAD")
+        # A public repository with a docs/ subdirectory.
+        self.public = os.path.join(self.tmp, "public")
+        os.makedirs(self.public)
+        git(self.public, "init", "-q")
+        write(self.public, "README.md", "top-level readme\n")
+        write(self.public, "docs/guide.md", "guide\n")
+        git(self.public, "add", "-A")
+        git(self.public, "commit", "-qm", "public")
+        self.public_commit = git(self.public, "rev-parse", "HEAD")
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def read(self, root, commit, path):
+        return run_span(SpanReader({"pub": root}), {
+            "repo": "pub", "commit": commit, "path": path, "start_line": 1, "end_line": 1})
+
+    def test_alternates_cannot_reach_another_repository(self):
+        ok, payload = self.read(self.public, self.public_commit, "README.md")
+        self.assertTrue(ok, payload)
+        alternates = os.path.join(self.public, ".git", "objects", "info", "alternates")
+        os.makedirs(os.path.dirname(alternates), exist_ok=True)
+        with open(alternates, "w") as fh:
+            fh.write(os.path.join(self.private, ".git", "objects") + "\n")
+        ok, payload = self.read(self.public, self.private_commit, "secret_plan.txt")
+        self.assertFalse(ok)
+        self.assertEqual(payload["error"], "unsafe_repo")
+        self.assertNotIn("private roadmap", json.dumps(payload))
+        self.assertNotIn(self.private, json.dumps(payload))
+        # Even the repository's own commits are refused while it borrows.
+        ok, payload = self.read(self.public, self.public_commit, "README.md")
+        self.assertEqual(payload["error"], "unsafe_repo")
+
+    def test_subdirectory_does_not_open_the_enclosing_repository(self):
+        ok, payload = self.read(os.path.join(self.public, "docs"), self.public_commit, "README.md")
+        self.assertFalse(ok)
+        self.assertEqual(payload["error"], "unsafe_repo")
+        self.assertNotIn("top-level readme", json.dumps(payload))
+
+    def test_git_directory_of_a_work_tree_is_refused(self):
+        ok, payload = self.read(os.path.join(self.public, ".git"), self.public_commit, "README.md")
+        self.assertEqual(payload["error"], "unsafe_repo")
+
+    def test_bare_repository_is_allowed(self):
+        bare = os.path.join(self.tmp, "bare.git")
+        subprocess.run(["git", "clone", "-q", "--bare", self.public, bare], check=True, env=git_env())
+        ok, payload = self.read(bare, self.public_commit, "README.md")
+        self.assertTrue(ok, payload)
+        ok, payload = self.read(os.path.join(bare, "objects"), self.public_commit, "README.md")
+        self.assertEqual(payload["error"], "unsafe_repo")
+
+
+class SpanMemoryTest(SpanRepoCase):
+    def test_one_line_of_a_dense_file_does_not_split_the_whole_blob(self):
+        """v0.2.0 audit, 2: a 4 MiB file of empty lines cost ~62 MiB."""
+        import tracemalloc
+        dense = os.path.join(self.tmp, "dense")
+        os.makedirs(dense)
+        git(dense, "init", "-q")
+        write(dense, "nl.txt", "\n" * (SPAN_MAX_FILE_BYTES - 1))
+        git(dense, "add", "-A")
+        git(dense, "commit", "-qm", "dense")
+        commit = git(dense, "rev-parse", "HEAD")
+        reader = SpanReader({"dense": dense})
+        args = {"repo": "dense", "commit": commit, "path": "nl.txt",
+                "start_line": 2_000_000, "end_line": 2_000_002}
+        tracemalloc.start()
+        ok, payload = run_span(reader, args)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        self.assertTrue(ok, payload)
+        self.assertEqual(payload["total_lines"], SPAN_MAX_FILE_BYTES - 1)
+        self.assertEqual([x["text"] for x in payload["lines"]], ["", "", ""])
+        self.assertLess(peak, 3 * SPAN_MAX_FILE_BYTES)
 
 
 # --------------------------------------------------------------------------
@@ -879,6 +972,7 @@ class BoundaryTest(FixtureIndexCase):
             verbs.append(cmd[5:])
         blob = payload["blob"]
         self.assertEqual(verbs, [
+            CHECK_REPO_ARGS,
             ["cat-file", "--batch-check"],
             ["ls-tree", "--full-tree", "-z", "--long", self.commit, "--", "app.py"],
             ["cat-file", "blob", blob],

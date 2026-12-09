@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import unittest
 from unittest import mock
 
@@ -271,3 +272,116 @@ class BuildSummaryTest(TempDirTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GitIsolationTest(TempDirTestCase):
+    """The indexer reads only the local object store (v0.2.0 audit, 8A/8B)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        if not git_available():
+            self.skipTest("git not available")
+        self.origin = self.path("origin")
+        os.makedirs(self.origin)
+        git(self.origin, "init", "-q")
+        write(self.origin, "app.py", "def original():\n    return 'committed'\n")
+        git(self.origin, "add", "-A")
+        git(self.origin, "commit", "-qm", "one")
+
+    def test_partial_clone_blobs_are_not_fetched(self):
+        git(self.origin, "config", "uploadpack.allowFilter", "true")
+        clone = self.path("clone")
+        git(self.tmp, "-c", "protocol.file.allow=always", "clone", "-q", "--no-checkout",
+            "--filter=blob:none", "file://" + self.origin, clone)
+        oid = git(self.origin, "rev-parse", "HEAD:app.py")
+        db = self.path("index.db")
+        code, summary = build(clone, db)
+        self.assertNotEqual(code, 0)
+        self.assertIn("does not fetch", json.dumps(summary))
+        self.assertFalse(os.path.exists(db))
+        # Still absent: nothing was fetched on the indexer's behalf.
+        probe = subprocess.run(["git", "-C", clone, "cat-file", "-e", oid],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
+        self.assertNotEqual(probe.returncode, 0)
+
+    def test_replace_refs_do_not_change_indexed_content(self):
+        write(self.origin, "app.py", "def replaced():\n    return 'not what was committed'\n")
+        fake_blob = git(self.origin, "hash-object", "-w", "app.py")
+        real_blob = git(self.origin, "rev-parse", "HEAD:app.py")
+        git(self.origin, "replace", real_blob, fake_blob)
+        git(self.origin, "checkout", "-q", "--", "app.py")
+        db = self.path("index.db")
+        code, summary = build(self.origin, db)
+        self.assertEqual(code, 0, summary)
+        conn = sqlite3.connect(db)
+        text = "\n".join(row[0] for row in conn.execute("SELECT content FROM fts"))
+        conn.close()
+        self.assertIn("original", text)
+        self.assertNotIn("not what was committed", text)
+
+
+class TempFileSafetyTest(TempDirTestCase):
+    """Temporary files are never opened at a predictable name (v0.2.0 audit, 4)."""
+
+    def test_planted_symlinks_are_not_followed(self):
+        repo = self.path("repo")
+        write(repo, "app.py", "def f():\n    return 1\n")
+        victim = self.path("victim.txt")
+        with open(victim, "w") as fh:
+            fh.write("do not touch\n")
+        db, status = self.path("out/index.db"), self.path("out/status.json")
+        os.makedirs(self.path("out"))
+        pid = os.getpid()
+        for planted in ("%s.tmp.%d" % (status, pid), "%s.tmp.%d" % (db, pid),
+                        "%s.tmp.%d-journal" % (db, pid)):
+            os.symlink(victim, planted)
+        code, summary = build(repo, db, status_path=status)
+        self.assertEqual(code, 0, summary)
+        with open(victim) as fh:
+            self.assertEqual(fh.read(), "do not touch\n")
+        with open(status) as fh:
+            self.assertEqual(json.load(fh)["status"], "built")
+        self.assertFalse(os.path.islink(status) or os.path.islink(db))
+        leftovers = [p for p in glob.glob(db + ".tmp.*") + glob.glob(status + ".tmp.*")
+                     if not os.path.islink(p)]
+        self.assertEqual(leftovers, [])
+
+    def test_status_file_mode_follows_umask(self):
+        path = self.path("status.json")
+        old = os.umask(0o022)
+        try:
+            indexer.write_json_atomic(path, {"ok": True})
+        finally:
+            os.umask(old)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+
+
+class UndecodableFilenameTest(TempDirTestCase):
+    """A file name that is not UTF-8 is skipped and counted, not a crash
+    (v0.2.0 audit, 6)."""
+
+    def make_repo(self, name, use_git):
+        repo = self.path(name)
+        write(repo, "app.py", "def keep():\n    return 1\n")
+        with open(os.path.join(os.fsencode(repo), b"caf\xe9.py"), "wb") as fh:
+            fh.write(b"def latin1_name():\n    return 2\n")
+        os.makedirs(os.path.join(os.fsencode(repo), b"d\xff"))
+        with open(os.path.join(os.fsencode(repo), b"d\xff", b"inner.py"), "wb") as fh:
+            fh.write(b"def in_bad_dir():\n    return 3\n")
+        if use_git:
+            git(repo, "init", "-q")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "names")
+        return repo
+
+    def test_skipped_and_counted(self):
+        for use_git in (False, True):
+            with self.subTest(git=use_git):
+                repo = self.make_repo("repo-git" if use_git else "repo-dir", use_git)
+                db = self.path("index-%s.db" % use_git)
+                code, summary = build(repo, db)
+                self.assertEqual(code, 0, summary)
+                self.assertEqual(summary["filters"]["filtered_encoding"], 2)
+                self.assertEqual(chunk_paths(db), {"app.py"})
+                json.dumps(summary, ensure_ascii=False).encode("utf-8")

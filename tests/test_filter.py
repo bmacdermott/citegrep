@@ -79,6 +79,7 @@ DSN_SECRETS = [
     "mssql" + "://sa:Passw0rd@sql:1433",
     "amqp" + "://guest:guest@rabbit:5672/",
     "amqps" + "://svc:pw@mq.example.com/vhost",
+    "rediss" + "://user:hunter2@cache.example:6380/0",
 ]
 
 # http(s) example URLs with user:password, as found in URL-handling code and
@@ -227,3 +228,53 @@ class ExclusionTest(TempDirTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# Formats the v0.2.0 security audit found indexed verbatim, assembled at
+# runtime so they are never stored as literal tokens.
+AUDIT_SECRETS = {
+    "slack_token": ["xox" + "c-123456789012-abcdefghij", "xox" + "e-" + "a" * 24],
+    "private_key_block": ["-----BEGIN PGP " + "PRIVATE KEY BLOCK-----\nabc\n"],
+    "stripe_live_key": ["STRIPE_SECRET_KEY=sk" + "_live_" + "4eC39HqLyjWDarjtT1zdp7dc",
+                        "rk" + "_live_" + "51HxQ2eLkdIwHu7ix"],
+    "npm_token": ["//registry.npmjs.org/:_authToken=npm" + "_" + "abcdefghijklmnopqrstuvwxyz0123456789"],
+    "url_credentials": ["rediss" + "://user:hunter2@cache.example:6380/0"],
+}
+AUDIT_NEAR_MISSES = [
+    "sk" + "_test_" + "4eC39HqLyjWDarjtT1zdp7dc",     # Stripe's published test key
+    "npm" + "_" + "short",
+    "-----BEGIN PGP PUBLIC KEY BLOCK-----",
+    "-----BEGIN PUBLIC KEY-----",
+    "rediss://cache.example:6380/0",
+    "xoxz-123456789012-abcdefghij",
+]
+
+
+class AuditSecretFormatsTest(TempDirTestCase):
+    def test_new_formats_are_caught(self):
+        for name, samples in AUDIT_SECRETS.items():
+            for sample in samples:
+                with self.subTest(name=name, sample=sample[:16]):
+                    self.assertEqual(find_secret(sample), name)
+
+    def test_near_misses_are_not_flagged(self):
+        for sample in AUDIT_NEAR_MISSES:
+            with self.subTest(sample=sample):
+                self.assertIsNone(find_secret(sample))
+
+    def test_home_assistant_secrets_are_never_indexed(self):
+        repo = self.path("ha")
+        write(repo, "configuration.yaml", "homeassistant:\n  name: Home\nmqtt: !secret mqtt\n")
+        write(repo, "automations.yaml", "- alias: porch light\n")
+        write(repo, "secrets.yaml", "mqtt_password: hunter2hunter2\nhue_api_key: 9f8a7b6c5d4e\n")
+        write(repo, "esphome/secrets.yml", "wifi_password: hunter2hunter2\n")
+        write(repo, ".storage/auth", '{"data": {"refresh_tokens": [{"token": "abc"}]}}\n')
+        write(repo, ".storage/core.config_entries", '{"data": {"entries": [{"data": {"token": "abc"}}]}}\n')
+        db = self.path("index.db")
+        code, summary = build(repo, db)
+        self.assertEqual(code, 0, summary)
+        conn = sqlite3.connect(db)
+        indexed = {row[0] for row in conn.execute("SELECT DISTINCT path FROM chunks")}
+        conn.close()
+        self.assertEqual(indexed, {"configuration.yaml", "automations.yaml"})
+
