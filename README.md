@@ -198,12 +198,14 @@ when that flag is given; it is off by default (see
 `--span-repo`, the server never needs your working trees or `.git`
 directories. Before anything is indexed, citegrep
 skips denied directories (`.git`, `node_modules`, `dist`, `vendor`, `secrets`,
-...), symlinks, binary files, empty files, oversized files, key and dotenv
-files, archives and media. It also drops any whole file that looks like it contains
+Home Assistant's `.storage`, ...), symlinks, binary files, empty files,
+oversized files, key and dotenv files, `secrets.yaml`/`secrets.yml`, archives
+and media. It also drops any whole file that looks like it contains
 a secret: database and broker DSNs with a password (`postgres`, `postgresql`,
-`mysql`, `redis`, `mongodb`, `mssql`, `amqp`, `amqps`, including `+driver`
-forms such as `postgresql+psycopg2://`), AWS, GitHub, GitLab, Slack and Google
-keys, `sk-` keys, and PEM private-key blocks. `user:password@` in an
+`mysql`, `redis`, `rediss`, `mongodb`, `mssql`, `amqp`, `amqps`, including
+`+driver` forms such as `postgresql+psycopg2://`), AWS, GitHub, GitLab, Slack,
+Google, Stripe live and npm keys, `sk-` keys, and PEM and OpenPGP private-key
+blocks. `user:password@` in an
 `http(s)://` URL is not treated as a secret on its own: those are almost
 always examples in HTTP client code, docs and tests, and flagging them dropped
 whole source files (httpx's `_urls.py`, for one). A real token in such a URL is
@@ -297,7 +299,7 @@ for the CLI the same line on stderr (`--json` also prints
 | `invalid_path` | `path` is empty, absolute, over 4,096 characters, contains a control character such as a newline, or has an empty, `.` or `..` component |
 | `invalid_range` | `start_line` is below 1 or above `end_line` |
 | `span_too_large` | Over 1,000 lines or 262,144 bytes |
-| `excluded_path` | The file name (dotenv, key and keystore files, databases, archives, media, binaries) or a `secrets/` directory is denied by the secret filter's name rules |
+| `excluded_path` | The file name (dotenv, key and keystore files, databases, archives, media, binaries) or a `secrets/` or `.storage/` directory is denied by the secret filter's name rules |
 | `unknown_commit` | The commit is not in the object store, or the object is not a commit |
 | `path_not_found` | Nothing exists at `path` in that commit |
 | `not_a_file` | `path` is a directory, symlink or submodule in that commit |
@@ -306,12 +308,15 @@ for the CLI the same line on stderr (`--json` also prints
 | `secret_detected` | The file's content matches a secret pattern (nothing about it is returned, not even its length) |
 | `line_out_of_range` | `end_line` is past the file's last line (the error gives `total_lines`) |
 | `not_utf8` | A line in the span is not valid UTF-8 |
+| `unsafe_repo` | The allowlisted path is not the repository's top level (a subdirectory, or a work tree's `.git` directory), or the repository borrows objects from another one through `objects/info/alternates` |
 | `git_error` | Git failed or timed out, or the allowlisted path is not a usable repository |
 
 **Read-only guarantees.**
 
-- Exactly three Git commands, each run as `git -C <allowlisted path>` without
-  a shell and with a 10-second timeout: `git cat-file --batch-check` (the
+- Exactly four Git commands, each run as `git -C <allowlisted path>` without
+  a shell and with a 10-second timeout: `git rev-parse` (the path is the
+  repository itself, not a directory inside one, and where its alternates
+  file is), `git cat-file --batch-check` (the
   commit exists and is a commit), `git ls-tree --full-tree -z --long <commit> --
   <path>` (the file's blob, mode and size) and `git cat-file blob <blob>`.
 - Every inherited `GIT_*` environment variable is removed, then
