@@ -37,6 +37,9 @@ DENY_DIRS = frozenset(
         "coverage",
         "vendor",
         "secrets",
+        # Home Assistant's internal state: auth refresh tokens and integration
+        # credentials (core.config_entries) live here in plain JSON.
+        ".storage",
         ".mypy_cache",
         ".pytest_cache",
         ".ruff_cache",
@@ -46,7 +49,12 @@ DENY_DIRS = frozenset(
 
 # Exact basenames that are always denied (private SSH keys and friends).
 DENY_BASENAMES = frozenset(
-    {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".pgpass", ".htpasswd"}
+    {
+        "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".pgpass", ".htpasswd",
+        # Home Assistant (and ESPHome) keep passwords and API keys here as
+        # plain `name: value` lines that no content pattern can recognize.
+        "secrets.yaml", "secrets.yml",
+    }
 )
 
 # Lower-cased fnmatch patterns applied to the basename.
@@ -156,6 +164,7 @@ DSN_SCHEMES = (
     "postgresql",
     "mysql",
     "redis",
+    "rediss",
     "mongodb",
     "mssql",
     "amqp",
@@ -174,10 +183,13 @@ SECRET_PATTERNS = (
     ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}")),
     ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{22,}")),
     ("gitlab_token", re.compile(r"\bglpat-[A-Za-z0-9_\-]{20,}")),
-    ("slack_token", re.compile(r"\bxox[abprs]-[A-Za-z0-9\-]{10,}")),
+    ("slack_token", re.compile(r"\bxox[abceoprs]-[A-Za-z0-9\-]{10,}")),
     ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_\-]{35}")),
     ("sk_api_key", re.compile(r"\bsk-[A-Za-z0-9][A-Za-z0-9_\-]{19,}")),
-    ("private_key_block", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")),
+    ("stripe_live_key", re.compile(r"\b(?:sk|rk)_live_[0-9A-Za-z]{16,}")),
+    ("npm_token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
+    # PEM ("BEGIN RSA PRIVATE KEY") and OpenPGP armor ("BEGIN PGP PRIVATE KEY BLOCK").
+    ("private_key_block", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")),
 )
 
 
