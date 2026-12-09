@@ -5,8 +5,9 @@ Guarantees:
 * **Parameterized writes only.** Rows go in through ``executemany()`` with
   bound parameters inside one transaction. No SQL text is ever assembled from
   file content, and no ``sqlite3`` CLI is involved.
-* **Atomic publish.** The database is built at ``<db>.tmp.<pid>`` next to the
-  target, committed, ``fsync``-ed, moved over ``<db>`` with ``os.replace``,
+* **Atomic publish.** The database is built inside a new, private directory
+  ``<db>.tmp.<random>/`` next to the target (so nothing an attacker planted
+  at a predictable name, such as a symlink, is ever opened), committed, ``fsync``-ed, moved over ``<db>`` with ``os.replace``,
   and the parent directory is ``fsync``-ed. Readers see the old index or the
   new one, never a half-built file.
 * **All or nothing.** If any repository fails to resolve, read or chunk, the
@@ -31,8 +32,10 @@ import json
 import os
 import sqlite3
 import stat
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -565,21 +568,21 @@ def _fsync_dir(path: str) -> None:
         os.close(fd)
 
 
-def _remove_quietly(path: str) -> None:
-    for candidate in (path, path + "-journal", path + "-wal", path + "-shm"):
-        try:
-            os.remove(candidate)
-        except FileNotFoundError:
-            pass
-
-
 def write_json_atomic(path: str, payload: dict) -> None:
+    """Replace ``path`` with ``payload`` as JSON, atomically. The temporary
+    file gets a random name and is created exclusively (O_EXCL), so a
+    symlink planted at a predictable name cannot redirect the write."""
     path = os.path.abspath(path)
     parent = os.path.dirname(path)
     os.makedirs(parent, exist_ok=True)
-    tmp = "%s.tmp.%d" % (path, os.getpid())
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".tmp.", dir=parent)
     try:
-        with open(tmp, "w", encoding="utf-8") as fh:
+        # mkstemp creates the file 0600; keep the mode an ordinary new
+        # file would get (the server may read it as another user).
+        umask = os.umask(0)
+        os.umask(umask)
+        os.fchmod(fd, 0o666 & ~umask)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(payload, fh, indent=2, sort_keys=True)
             fh.write("\n")
             fh.flush()
@@ -760,8 +763,8 @@ def build_index(
 
     parent = os.path.dirname(db_path)
     os.makedirs(parent, exist_ok=True)
-    tmp_path = "%s.tmp.%d" % (db_path, os.getpid())
-    _remove_quietly(tmp_path)
+    tmp_dir = tempfile.mkdtemp(prefix=os.path.basename(db_path) + ".tmp.", dir=parent)
+    tmp_path = os.path.join(tmp_dir, "index.db")
     built_at = utc_now()
     meta = {
         "schema_version": str(SCHEMA_VERSION),
@@ -783,13 +786,14 @@ def build_index(
         os.replace(tmp_path, db_path)
         _fsync_dir(parent)
     except (BuildError, OSError, sqlite3.Error) as exc:
-        _remove_quietly(tmp_path)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
         log("FAILED %s" % exc)
         log("aborting: %s left untouched" % db_path)
         return finish(1, "failed", fail_count=1, errors=[str(exc)])
     except BaseException:
-        _remove_quietly(tmp_path)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
         raise
+    shutil.rmtree(tmp_dir, ignore_errors=True)  # only SQLite's leftovers, if any
 
     totals = FilterStats()
     multi = len(sources) > 1

@@ -319,3 +319,39 @@ class GitIsolationTest(TempDirTestCase):
         conn.close()
         self.assertIn("original", text)
         self.assertNotIn("not what was committed", text)
+
+
+class TempFileSafetyTest(TempDirTestCase):
+    """Temporary files are never opened at a predictable name (v0.2.0 audit, 4)."""
+
+    def test_planted_symlinks_are_not_followed(self):
+        repo = self.path("repo")
+        write(repo, "app.py", "def f():\n    return 1\n")
+        victim = self.path("victim.txt")
+        with open(victim, "w") as fh:
+            fh.write("do not touch\n")
+        db, status = self.path("out/index.db"), self.path("out/status.json")
+        os.makedirs(self.path("out"))
+        pid = os.getpid()
+        for planted in ("%s.tmp.%d" % (status, pid), "%s.tmp.%d" % (db, pid),
+                        "%s.tmp.%d-journal" % (db, pid)):
+            os.symlink(victim, planted)
+        code, summary = build(repo, db, status_path=status)
+        self.assertEqual(code, 0, summary)
+        with open(victim) as fh:
+            self.assertEqual(fh.read(), "do not touch\n")
+        with open(status) as fh:
+            self.assertEqual(json.load(fh)["status"], "built")
+        self.assertFalse(os.path.islink(status) or os.path.islink(db))
+        leftovers = [p for p in glob.glob(db + ".tmp.*") + glob.glob(status + ".tmp.*")
+                     if not os.path.islink(p)]
+        self.assertEqual(leftovers, [])
+
+    def test_status_file_mode_follows_umask(self):
+        path = self.path("status.json")
+        old = os.umask(0o022)
+        try:
+            indexer.write_json_atomic(path, {"ok": True})
+        finally:
+            os.umask(old)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
