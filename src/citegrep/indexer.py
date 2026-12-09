@@ -411,6 +411,10 @@ def iter_git_files(source: RepoSource, ffilter: FileFilter) -> Iterator[tuple[st
             continue
         meta, _, raw_path = entry.partition(b"\t")
         mode, otype, oid, size = meta.decode("ascii").split()
+        if otype == "blob" and not size.isdigit():
+            # Newer Git prints the size of a blob missing from a partial
+            # clone as "BAD" (and exits 0) instead of failing.
+            raise BuildError(_partial_clone_message(source.root))
         rel = raw_path.decode("utf-8", "surrogateescape")
         parts = rel.split("/")
         denied = next((i for i, part in enumerate(parts[:-1]) if is_denied_dir(part)), None)
