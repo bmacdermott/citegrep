@@ -1,27 +1,33 @@
 # citegrep
 
-Read-only code search for LLM agents and chat UIs. citegrep indexes one or more
-local directories or Git repositories into a single SQLite file, then serves
-ranked, line-numbered, commit-cited, token-budgeted snippets over:
+**Code search that shows its work.**
+
+Indexed code search for humans and AI agents, with exact commit, file and line
+citations for Git repositories.
+
+Search local directories and Git repositories through a CLI, MCP or OpenAPI.
+SQLite-powered, zero runtime Python dependencies, no embeddings, no API keys.
+
+![citegrep query output: the Command.AddCommand method from cobra's command.go, cited with its line range, branch and commit, followed by a test file that calls it](docs/images/terminal.svg)
+
+citegrep indexes one or more local directories or Git repositories into a
+single SQLite file, then serves ranked, line-numbered, token-budgeted snippets
+over:
 
 - a CLI (`citegrep query`),
 - MCP over stdio (Claude Code, Codex, OpenCode, desktop clients),
 - MCP over Streamable HTTP (`/mcp`),
 - an OpenAPI 3.0.3 tool server (`/openapi.json`, `/repo_search`) for Open WebUI.
 
-Optionally, and off by default, it can also return the exact lines a citation
-points to, at any commit, straight from Git (`citegrep span`, MCP
-`source_span`; see [Exact source spans](#exact-source-spans-off-by-default)).
-
-It is one small Python package with **zero dependencies**: Python 3.11+ and the
-`sqlite3` module that ships with it (FTS5 with the trigram tokenizer, SQLite
-3.34 or newer). No vector database, no embeddings, no GPU, no API keys.
-
 Every result carries `(repo, path, branch, commit, kind, symbol, start_line,
 end_line)`, so an agent or a reviewer can check exactly which revision a
-snippet came from.
+snippet came from. Optionally, and off by default, citegrep can also return the
+exact lines a citation points to, at any commit, straight from Git
+(`citegrep span`, MCP `source_span`; see
+[Exact source spans](#exact-source-spans-off-by-default)).
 
-![citegrep query output: the Command.AddCommand method from cobra's command.go, cited with its line range, branch and commit, followed by a test file that calls it](docs/images/terminal.svg)
+It needs only Python 3.11+ and the `sqlite3` module that ships with it (FTS5
+with the trigram tokenizer, SQLite 3.34 or newer). The server is read-only.
 
 It is not a replacement for `rg`. [When to use it, and when not
 to](#when-to-use-citegrep--and-when-not-to) is measured, not assumed.
