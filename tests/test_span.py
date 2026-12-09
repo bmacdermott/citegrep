@@ -820,18 +820,27 @@ class DeterminismTest(SpanRepoCase):
 
 class DocumentationTest(unittest.TestCase):
     def setUp(self) -> None:
-        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
-            # Line wrapping and blockquote markers are not content.
-            self.readme = " ".join(re.sub(r"(?m)^> ?", "", fh.read()).split())
+        def flat(name):
+            with open(os.path.join(ROOT, name), encoding="utf-8") as fh:
+                # Line wrapping and blockquote markers are not content.
+                return " ".join(re.sub(r"(?m)^> ?", "", fh.read()).split())
+
+        self.readme = flat("README.md")
+        self.spec = flat(os.path.join("docs", "source-spans.md"))
         self.tool = next(t for t in tool_definitions(SpanReader({"a": ROOT})) if t["name"] == "source_span")
 
-    def test_readme_documents_span(self):
+    def test_spec_documents_span(self):
         for needle in ("citegrep span", "--span-repo NAME=PATH", "source_span", "1,000 lines",
                        "256 KiB", "262,144 bytes", "start_line", "end_line", "git cat-file",
-                       "git ls-tree", "GIT_NO_REPLACE_OBJECTS", "Open WebUI"):
-            self.assertIn(needle, self.readme)
+                       "git ls-tree", "git rev-parse", "GIT_NO_REPLACE_OBJECTS", "Open WebUI"):
+            self.assertIn(needle, self.spec)
         for code in ERROR_CODES:
-            self.assertIn("`%s`" % code, self.readme)
+            self.assertIn("`%s`" % code, self.spec)
+
+    def test_readme_summarizes_span_and_links_the_spec(self):
+        for needle in ("--span-repo NAME=PATH", "source_span", "1,000 lines", "256 KiB",
+                       "(docs/source-spans.md)"):
+            self.assertIn(needle, self.readme)
 
     def test_readme_states_the_subprocess_boundary(self):
         for clause in (
