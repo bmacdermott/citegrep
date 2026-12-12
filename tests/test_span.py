@@ -126,6 +126,7 @@ class SpanRepoCase(unittest.TestCase):
         write(repo, "settings.py", 'AWS_KEY = "%s"\nDEBUG = True\n' % SECRET)
         write(repo, ".env", "TOKEN=x\n")
         write(repo, "secrets/notes.txt", "hello\n")
+        write(repo, ".storage/core.config_entries", '{"data": {"entries": []}}\n')
         write(repo, "deploy/server.pem", "not really a key\n")
         write(repo, "latin1.txt", b"caf\xe9\nplain ascii\n")
         write(repo, "many.txt", "".join("%d\n" % i for i in range(1, 1501)))
@@ -367,7 +368,8 @@ class TypedErrorTest(SpanRepoCase):
         self.assertNotIn(SECRET.encode(), proc.stdout + proc.stderr)
 
     def test_secret_filter_path_rules(self):
-        for path in (".env", "secrets/notes.txt", "deploy/server.pem"):
+        # .storage/ was refused by indexing but not by span retrieval in 0.2.1.
+        for path in (".env", "secrets/notes.txt", ".storage/core.config_entries", "deploy/server.pem"):
             with self.subTest(path=path):
                 self.assert_error("excluded_path", path, 1, 1)
 

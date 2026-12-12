@@ -22,7 +22,8 @@ Guarantees:
   ``GIT_NO_REPLACE_OBJECTS=1`` (``git replace`` cannot substitute content) and
   ``GIT_LITERAL_PATHSPECS=1`` (the path is a path, never pathspec magic).
 * **Filtered.** Paths the indexer's name rules deny, paths under a
-  ``secrets/`` directory, binary blobs and blobs matching a secret pattern
+  ``secrets/`` or ``.storage/`` directory (the indexer's ``SECRET_DIRS``),
+  binary blobs and blobs matching a secret pattern
   are refused without returning any content.
 * **Whole lines, exact bytes, no partial spans.** Lines are split on ``\\n``
   only, so line *n* is line *n* of ``git show <commit>:<path>``; a line's text
@@ -39,7 +40,13 @@ import subprocess
 import sys
 from typing import Any, Mapping
 
-from citegrep.filter import DEFAULT_MAX_FILE_BYTES, decode_text, find_secret, is_denied_name
+from citegrep.filter import (
+    DEFAULT_MAX_FILE_BYTES,
+    SECRET_DIRS,
+    decode_text,
+    find_secret,
+    is_denied_name,
+)
 from citegrep.search import numbered_line
 
 SPAN_MAX_LINES = 1000
@@ -53,9 +60,6 @@ MAX_PATH_LEN = 4096
 # the wrong length for it is simply not in its object store.
 COMMIT_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _OID_RE = re.compile(rb"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
-# Directory names whose contents the secret rules treat as secret wherever
-# they appear (the indexer prunes these along with its other denied dirs).
-SECRET_DIRS = frozenset({"secrets"})
 SPAN_ARGUMENTS = ("repo", "commit", "path", "start_line", "end_line")
 _REGULAR_MODES = (b"100644", b"100755")
 
