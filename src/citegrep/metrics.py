@@ -15,6 +15,7 @@ import re
 import stat
 import subprocess
 import sys
+import threading
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
@@ -130,6 +131,7 @@ class SearchMetrics:
             self.source_revision, self.source_dirty = commit_id(source_revision), None
         else:
             self.source_revision, self.source_dirty = _source_provenance()
+        self._lock = threading.Lock()
         self._warned = False
         # Searches seen per session (None: HTTP/CLI, counted per process).
         self._seq: dict[str | None, int] = {}
@@ -137,16 +139,18 @@ class SearchMetrics:
     def write(self, db_path: str, event: dict, repos: object, client_info: object) -> None:
         client_name, client_version = client_identity(client_info)
         session = event.get("session_id")
-        if session not in self._seq and len(self._seq) >= 4096:
-            self._seq.clear()
-        self._seq[session] = self._seq.get(session, 0) + 1
+        with self._lock:
+            if session not in self._seq and len(self._seq) >= 4096:
+                self._seq.clear()
+            seq = self._seq.get(session, 0) + 1
+            self._seq[session] = seq
         line = (json.dumps({
             "schema_version": 2,
             "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
             "citegrep_version": __version__,
             "citegrep_source_revision": self.source_revision,
             "citegrep_source_dirty": self.source_dirty,
-            "request_seq": self._seq[session],
+            "request_seq": seq,
             "indexed_revisions": indexed_revisions(repos),
             "client_name": client_name,
             "client_version": client_version,
@@ -168,8 +172,10 @@ class SearchMetrics:
             finally:
                 os.close(fd)
         except (OSError, ValueError):
-            if not self._warned:
+            with self._lock:
+                should_warn = not self._warned
                 self._warned = True
+            if should_warn:
                 try:
                     sys.stderr.write("citegrep: could not append retrieval metrics\n")
                 except (OSError, ValueError):

@@ -85,8 +85,9 @@ class StdioEndToEndTest(FixtureIndexCase):
 
         tools = by_id[3]["result"]
         self.assertEqual([t["name"] for t in tools["tools"]], ["repo_search", "repo_status"])
-        self.assertGreater(tools["ttlMs"], 0)
-        self.assertIn(tools["cacheScope"], ("public", "private"))
+        # ttlMs and cacheScope are 2026-07-28 fields (docs/mcp.md).
+        self.assertNotIn("ttlMs", tools)
+        self.assertNotIn("cacheScope", tools)
         search_tool = tools["tools"][0]
         self.assertEqual(
             search_tool["annotations"]["readOnlyHint"], True

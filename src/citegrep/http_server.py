@@ -104,26 +104,45 @@ class ServerConfig:
     def origin_allowed(self, origin: str | None) -> bool:
         if origin is None:
             return True  # not a browser request
-        try:
-            normalized = _normalize_origin(origin)
-            if normalized in self._origins:
-                return True
-            parts = urllib.parse.urlsplit(normalized)
-            if parts.scheme not in ("http", "https"):
-                return False
-            host = parts.hostname
-        except ValueError:  # e.g. "http://[" (an unclosed IPv6 bracket)
+        normalized = _normalize_origin(origin)
+        if not normalized or _has_bad_header_chars(normalized):
             return False
-        return host in LOOPBACK_HOSTS
+        if normalized in self._origins:
+            return True
+        try:
+            parts = urllib.parse.urlsplit(normalized)
+            _ = parts.port
+        except ValueError:  # e.g. "http://[" or an invalid port
+            return False
+        if (
+            parts.scheme not in ("http", "https")
+            or "@" in parts.netloc
+            or parts.path
+            or parts.query
+            or parts.fragment
+        ):
+            return False
+        return parts.hostname in LOOPBACK_HOSTS
 
     def host_allowed(self, host_header: str | None) -> bool:
         if host_header is None or "*" in self._hosts:
             return True
+        raw = host_header.strip()
+        if not raw or _has_bad_header_chars(raw):
+            return False
         try:
-            host = urllib.parse.urlsplit("//" + host_header.strip()).hostname
+            parts = urllib.parse.urlsplit("//" + raw)
+            _ = parts.port
         except ValueError:
             return False
+        if "@" in parts.netloc or parts.path or parts.query or parts.fragment:
+            return False
+        host = parts.hostname
         return host is not None and host.lower() in self._hosts
+
+
+def _has_bad_header_chars(value: str) -> bool:
+    return any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)
 
 
 def _normalize_origin(origin: str) -> str:

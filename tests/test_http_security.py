@@ -204,5 +204,36 @@ class ReadOnlyTest(HttpServerCase):
         self.assertEqual(ServerConfig(db_path="x").bind_addresses, ("127.0.0.1",))
 
 
+class HeaderShapeTest(HttpServerCase):
+    """A Host or Origin with userinfo, a path or a bad port is refused, even
+    when its host name is loopback (urlsplit's hostname ignores the rest)."""
+
+    def test_malformed_host_headers_rejected(self):
+        for host in ("evil@127.0.0.1", "evil@127.0.0.1:%d" % self.port, "127.0.0.1/evil",
+                     "127.0.0.1:%d/x#y" % self.port, "127.0.0.1?x", "127.0.0.1:99999",
+                     "127.0.0.1:port", "127.0.0.1 evil"):
+            with self.subTest(host=host):
+                self.assertEqual(self.request("GET", "/openapi.json", headers={"Host": host})[0], 403)
+
+    def test_malformed_origins_rejected(self):
+        for origin in ("http://evil@localhost", "http://localhost/evil", "http://localhost?x",
+                       "http://localhost#x", "http://localhost:99999", "http://local host"):
+            with self.subTest(origin=origin):
+                self.assertEqual(self.request("GET", "/", headers={"Origin": origin})[0], 403)
+
+    def test_valid_forms_still_allowed(self):
+        config = ServerConfig(db_path="x")
+        for host in ("127.0.0.1", "127.0.0.1:8890", "localhost:8890", "[::1]:8890", "LOCALHOST"):
+            with self.subTest(host=host):
+                self.assertTrue(config.host_allowed(host))
+        for origin in ("http://localhost", "http://localhost/", "https://127.0.0.1:3000", "http://[::1]:5173"):
+            with self.subTest(origin=origin):
+                self.assertTrue(config.origin_allowed(origin))
+
+    def test_openapi_server_url_is_the_checked_host(self):
+        status, _, body = self.request("GET", "/openapi.json", headers={"Host": "127.0.0.1:%d" % self.port})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["servers"], [{"url": "http://127.0.0.1:%d" % self.port}])
+
 if __name__ == "__main__":
     unittest.main()

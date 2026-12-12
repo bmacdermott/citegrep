@@ -310,5 +310,19 @@ class NonPythonSearchTest(unittest.TestCase):
         self.assertEqual(hits[0]["path"], "command.go")
 
 
+class LineBreakAgreementTest(unittest.TestCase):
+    def test_definition_lines_match_chunk_lines(self):
+        from citegrep.chunker import split_lines
+        samples = {
+            "a.sh": "# form feed\f page break\nfoo() {\n  :\n}\n",
+            "a.js": "const s = 'a\u2028b\u2029c\x85d\x0be';\nfunction bar() {\n}\n",
+            "a.go": "// \x1c\x1d\x1e separators\nfunc Baz() {\n}\n",
+        }
+        for path, text in samples.items():
+            with self.subTest(path=path):
+                (line, name), = find_definitions(path, text)
+                self.assertIn(name, split_lines(text)[line - 1])
+                self.assertEqual(line, 2)
+
 if __name__ == "__main__":
     unittest.main()

@@ -226,6 +226,13 @@ class ExclusionTest(TempDirTestCase):
         self.assertIsNone(ff.check_path("a/ok.txt", 10))
 
 
+class SecretDirsTest(unittest.TestCase):
+    def test_indexing_and_span_share_one_list(self):
+        from citegrep import filter as filter_module, span
+        self.assertIs(span.SECRET_DIRS, filter_module.SECRET_DIRS)
+        self.assertLessEqual(filter_module.SECRET_DIRS, filter_module.DENY_DIRS)
+        self.assertIn(".storage", filter_module.SECRET_DIRS)
+
 if __name__ == "__main__":
     unittest.main()
 

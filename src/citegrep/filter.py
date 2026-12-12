@@ -17,8 +17,19 @@ DEFAULT_MAX_FILE_BYTES = 4 * 1024 * 1024  # 4 MiB: never read anything larger
 DEFAULT_FTS_MAX_BYTES = 1024 * 1024  # 1 MiB: never put anything larger in FTS
 BINARY_SNIFF_BYTES = 8192
 
+# Directory names whose contents are treated as secrets (pruned during
+# indexing and denied by span retrieval).
+SECRET_DIRS = frozenset(
+    {
+        "secrets",
+        # Home Assistant's internal state: auth refresh tokens and integration
+        # credentials (core.config_entries) live here in plain JSON.
+        ".storage",
+    }
+)
+
 # Directory names that are pruned wholesale (never descended into).
-DENY_DIRS = frozenset(
+DENY_DIRS = SECRET_DIRS | frozenset(
     {
         ".git",
         ".hg",
@@ -36,10 +47,6 @@ DENY_DIRS = frozenset(
         ".nuxt",
         "coverage",
         "vendor",
-        "secrets",
-        # Home Assistant's internal state: auth refresh tokens and integration
-        # credentials (core.config_entries) live here in plain JSON.
-        ".storage",
         ".mypy_cache",
         ".pytest_cache",
         ".ruff_cache",

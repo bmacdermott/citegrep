@@ -9,8 +9,8 @@ indexes each tree, and times three kinds of query in-process (mean of
 * a multi-word concept (FTS5 inverted index),
 * a common word (BM25 must score every chunk containing it),
 
-plus ``rg -q`` for the exact definition pattern (one process per run, so it
-includes process start-up).
+plus ``rg`` for the exact definition pattern across the full tree (one process
+per run, so it includes process start-up).
 
     git clone --depth 1 --branch 0.28.1 https://github.com/encode/httpx /tmp/bench/httpx
     python benchmarks/scaling.py --source /tmp/bench/httpx/httpx
@@ -79,7 +79,7 @@ def main() -> int:
             times = [mean_ms(lambda q=q: run_search(db, {"query": q}), args.runs)
                      for q in (args.exact, args.concept, args.common)]
             if rg:
-                rg_ms = mean_ms(lambda: subprocess.run([rg, "-q", "--no-messages", args.rg_pattern, tree],
+                rg_ms = mean_ms(lambda: subprocess.run([rg, "--no-messages", "--", args.rg_pattern, tree],
                                                        stdout=subprocess.DEVNULL), args.runs)
                 rg_cell = "%.1f ms" % rg_ms
             else:
