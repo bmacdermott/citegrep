@@ -94,10 +94,11 @@ citegrep query <query> --db <index.db> [--repo R] [--path-glob G] [--extension E
                [--limit 10] [--max-snippet-tokens 150] [--json]
                [--metrics-file PATH] [--metrics-source-revision COMMIT]
 citegrep serve --db <index.db> --stdio [--status status.json] [--span-repo NAME=PATH]
-               [--metrics-file PATH] [--metrics-source-revision COMMIT]
+               [--hide-repo-list] [--metrics-file PATH] [--metrics-source-revision COMMIT]
 citegrep serve --db <index.db> --http [--bind 127.0.0.1] [--port 8890] [--status status.json]
                [--allowed-origin ORIGIN] [--allowed-host HOST] [--legacy-sse] [--access-log]
-               [--span-repo NAME=PATH] [--metrics-file PATH] [--metrics-source-revision COMMIT]
+               [--span-repo NAME=PATH] [--hide-repo-list]
+               [--metrics-file PATH] [--metrics-source-revision COMMIT]
 citegrep status --db <index.db> [--status status.json]
 citegrep span <repo> <commit> <path> <start_line> <end_line> --span-repo NAME=PATH [--json]
 ```
@@ -488,6 +489,13 @@ with JSON Schema 2020-12 inputs. citegrep speaks MCP 2026-07-28 (stateless,
 with `server/discover`) and the 2025-06-18 / 2025-11-25 revisions, over stdio
 and Streamable HTTP. Over stdio, stdout carries only JSON-RPC; logs go to
 stderr. Details per revision: [docs/mcp.md](docs/mcp.md).
+
+The search tool's description and the server instructions (and the OpenAPI
+`repo_search` description) name the indexed repositories, up to 20, so a
+client knows what it can search without calling `repo_status` first. These
+descriptions are sent to the model in every session, so if a repository's name
+is itself confidential, index it under another name with `--repo-name`, or
+pass `--hide-repo-list` to `serve`.
 
 ## Local retrieval metrics
 

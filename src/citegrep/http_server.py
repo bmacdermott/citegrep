@@ -49,7 +49,9 @@ from citegrep.search import (
     SNIPPET_TOKENS_DEFAULT,
     SNIPPET_TOKENS_MAX,
     SearchError,
+    describe_repos,
     index_status,
+    indexed_repo_names,
     open_readonly,
     run_search,
 )
@@ -92,6 +94,8 @@ class ServerConfig:
     metrics: SearchMetrics | None = None
     # MCP source_span; None (the default) leaves span retrieval off.
     span: SpanReader | None = None
+    # Name the indexed repositories in tool descriptions (--hide-repo-list).
+    list_repos: bool = True
     _origins: frozenset = field(init=False, repr=False)
     _hosts: frozenset = field(init=False, repr=False)
 
@@ -158,7 +162,7 @@ def _nullable(schema: dict) -> dict:
     return dict(schema, nullable=True)
 
 
-def build_openapi(server_url: str | None = None) -> dict:
+def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
     """OpenAPI 3.0.3 document (``nullable`` instead of 3.1 type arrays).
 
     Documents ``POST /repo_search`` and ``GET /`` only; ``GET /repo_search``
@@ -293,7 +297,7 @@ def build_openapi(server_url: str | None = None) -> dict:
                 "post": {
                     "operationId": "repo_search",
                     "summary": "Search indexed repositories",
-                    "description": description,
+                    "description": description + repo_note,
                     "requestBody": {
                         "required": True,
                         "content": {
@@ -354,7 +358,8 @@ class CitegrepHTTPServer(ThreadingHTTPServer):
             self.address_family = socket.AF_INET6
         self.config = config
         self.mcp = McpServer(
-            config.db_path, config.status_path, metrics=config.metrics, transport="mcp_http", span=config.span
+            config.db_path, config.status_path, metrics=config.metrics, transport="mcp_http", span=config.span,
+            list_repos=config.list_repos,
         )
         self.stop_event = threading.Event()
         self.sse_slots = threading.BoundedSemaphore(SSE_MAX_STREAMS)
@@ -530,7 +535,9 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_status()
         elif route == "/openapi.json":
             host = self.headers.get("Host")
-            self._send_json(200, build_openapi("http://%s" % host if host else None))
+            config = self.server.config
+            note = describe_repos(indexed_repo_names(config.db_path)) if config.list_repos else ""
+            self._send_json(200, build_openapi("http://%s" % host if host else None, note))
         elif route == "/repo_search":
             query = urllib.parse.urlsplit(self.path).query
             params = {k: v[0] for k, v in urllib.parse.parse_qs(query, keep_blank_values=True).items()}

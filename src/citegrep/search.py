@@ -222,6 +222,41 @@ def open_readonly(db_path: str) -> sqlite3.Connection:
     return conn
 
 
+# Tool descriptions name at most this many indexed repositories, so a large
+# index cannot bloat every client's context; repo_status lists them all.
+REPO_LIST_MAX = 20
+_REPO_NAME_MAX = 100
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def indexed_repo_names(db_path: str) -> list[str]:
+    """Names of the indexed repositories, in index order; [] if the index
+    cannot be read (a missing index is reported elsewhere)."""
+    try:
+        conn = open_readonly(db_path)
+        try:
+            repos = read_meta(conn).get("repos")
+        finally:
+            conn.close()
+    except (SearchError, sqlite3.Error, OSError, ValueError):
+        return []
+    if not isinstance(repos, list):
+        return []
+    return [r["name"] for r in repos if isinstance(r, dict) and isinstance(r.get("name"), str)]
+
+
+def describe_repos(names: list[str]) -> str:
+    """One sentence naming the indexed repositories for tool descriptions,
+    capped at REPO_LIST_MAX names; "" when there are none."""
+    clean = [_CONTROL.sub(" ", n)[:_REPO_NAME_MAX] for n in names]
+    if not clean:
+        return ""
+    text = ", ".join(clean[:REPO_LIST_MAX])
+    if len(clean) > REPO_LIST_MAX:
+        text += ", and %d more (repo_status lists them all)" % (len(clean) - REPO_LIST_MAX)
+    return " Indexed repositories: %s." % text
+
+
 def read_meta(conn: sqlite3.Connection) -> dict:
     meta = {}
     for key, value in conn.execute("SELECT key, value FROM meta"):
