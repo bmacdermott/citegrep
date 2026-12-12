@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import unittest
 from datetime import datetime
@@ -253,3 +254,33 @@ class SourceProvenanceTest(unittest.TestCase):
             self.assertEqual((sink.source_revision, sink.source_dirty), (head, True))
             explicit = SearchMetrics(os.path.join(root, "m.jsonl"), REVISION)
             self.assertEqual((explicit.source_revision, explicit.source_dirty), (REVISION, None))
+
+
+class ConcurrentMetricsTest(unittest.TestCase):
+    def test_request_seq_is_unique_across_threads(self):
+        import threading
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "m.jsonl")
+            sink = SearchMetrics(path, REVISION)
+            barrier = threading.Barrier(16)
+
+            def worker():
+                barrier.wait()
+                for _ in range(50):
+                    sink.write(os.path.join(root, "index.db"), {"session_id": None}, [], None)
+
+            threads = [threading.Thread(target=worker) for _ in range(16)]
+            # Switch threads as often as possible so an unlocked
+            # read-increment-write of the counter actually interleaves.
+            interval = sys.getswitchinterval()
+            sys.setswitchinterval(1e-6)
+            try:
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
+            finally:
+                sys.setswitchinterval(interval)
+            with open(path) as fh:
+                seqs = [json.loads(line)["request_seq"] for line in fh]
+            self.assertEqual(sorted(seqs), list(range(1, 16 * 50 + 1)))

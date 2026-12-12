@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import re
 
+from citegrep.chunker import split_lines
+
 # --------------------------------------------------------------------------
 # Language patterns
 # --------------------------------------------------------------------------
@@ -103,7 +105,7 @@ def find_definitions(path: str, text: str) -> list[tuple[int, str]]:
     patterns, comments, fence = _LANGS[lang]
     out: list[tuple[int, str]] = []
     in_string = False
-    for number, raw in enumerate(text.splitlines(), 1):
+    for number, raw in enumerate(split_lines(text), 1):
         line = raw.strip()
         toggles = raw.count(fence) % 2 == 1 if fence else False
         if in_string:

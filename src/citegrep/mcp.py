@@ -310,6 +310,10 @@ class McpServer:
         # initialize is the legacy handshake; its result keeps the 2025 shape.
         if protocol_version == PROTOCOL_LATEST and method != "initialize" and "result" in response:
             response["result"] = dict(response["result"], resultType=RESULT_COMPLETE)
+        elif method == "tools/list" and "result" in response:
+            # ttlMs and cacheScope are 2026-07-28 fields; 2025 sessions get the 2025 shape.
+            response["result"] = {k: v for k, v in response["result"].items()
+                                  if k not in ("ttlMs", "cacheScope")}
         return response
 
     # -- methods -----------------------------------------------------------
