@@ -188,8 +188,11 @@ rg reads every file on every query, so its cost grows with the size of the
 tree; it starts so fast that this only matters on large corpora. citegrep pays
 once to build the index and then looks things up. `benchmarks/scaling.py`
 indexes httpx's source package copied 1, 4, 16 and 64 times and times each
-kind of query (mean of 20 runs, in-process; rg runs as a process each time, so
-its column includes start-up):
+kind of query (mean of 20 runs, in-process). The rg column searches the whole
+tree for `class HTTPTransport`; rg runs as a process each time, so it includes
+start-up. Measured on a 2-core Linux VM with citegrep 0.2.1 and ripgrep 14.1.0;
+rg spreads its work across cores, so on a bigger machine its column grows more
+slowly.
 
 ```bash
 python benchmarks/scaling.py --source /tmp/bench/httpx/httpx
@@ -197,10 +200,14 @@ python benchmarks/scaling.py --source /tmp/bench/httpx/httpx
 
 | Copies | Chunks | Build | Exact name (`HTTPTransport`) | Concept (`basic auth header`) | Common word (`request`) | rg |
 |---|---|---|---|---|---|---|
-| 1× | 571 | 0.15 s | 1.2 ms | 0.6 ms | 1.5 ms | 3.8 ms |
-| 4× | 2,284 | 0.56 s | 1.1 ms | 0.9 ms | 2.0 ms | 4.3 ms |
-| 16× | 9,136 | 2.30 s | 1.2 ms | 1.1 ms | 3.4 ms | 4.1 ms |
-| 64× | 36,544 | 9.57 s | 2.2 ms | 2.4 ms | 11.1 ms | 3.7 ms |
+| 1× | 571 | 0.15 s | 1.6 ms | 0.9 ms | 2.3 ms | 4.9 ms |
+| 4× | 2,284 | 0.88 s | 1.2 ms | 0.8 ms | 1.9 ms | 4.4 ms |
+| 16× | 9,136 | 2.74 s | 1.3 ms | 1.3 ms | 4.9 ms | 6.4 ms |
+| 64× | 36,544 | 14.85 s | 2.0 ms | 2.4 ms | 16.2 ms | 11.6 ms |
+
+(An earlier version of this table ran `rg -q`, which stops at the first match,
+so rg searched one copy of the tree instead of all of them and its column
+stayed flat at about 4 ms. Fixed in 0.2.2.)
 
 - Exact-name and concept lookups stay roughly flat: symbol lookups are
   indexed equality and range scans on `symbols.symbol_lower` and
@@ -208,7 +215,8 @@ python benchmarks/scaling.py --source /tmp/bench/httpx/httpx
   (Before schema 4, symbol lookups scanned every chunk and took 31.5 ms at 64×.)
 - A common word grows with the number of chunks that contain it, because BM25
   has to score every match before it can pick the top 10. That is true of any
-  BM25 engine.
+  BM25 engine. At 64× it is slower than rg (16 ms against 12 ms), while name
+  and concept lookups stay around 2 ms as rg's time grows with the tree.
 - The path-substring fallback (used only when the other tiers return fewer
   than `limit` results) still scans every chunk.
 - Builds are linear in corpus size, and any change means a full rebuild; there

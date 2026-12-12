@@ -336,13 +336,17 @@ def terminal(command: str, output: str) -> str:
     lh, fs, pad = 19, 13, 20
     W = 900
     # A fixed-width terminal (0.62em per cell covers SF Mono, Menlo, DejaVu
-    # and Consolas) that soft-wraps long lines, as a real one would.
+    # and Consolas) that wraps long lines at the last space that fits, so a
+    # timestamp, path or identifier is never split across two lines.
     cols = int((W - 2 * pad) / (fs * 0.62))
     wrapped: list[str] = []
     for ln in lines:
         while len(ln) > cols:
-            wrapped.append(ln[:cols])
-            ln = ln[cols:]
+            cut = ln.rfind(" ", 0, cols + 1)
+            if cut <= cols // 2:
+                cut = cols  # no usable space: wrap hard, as a terminal would
+            wrapped.append(ln[:cut].rstrip())
+            ln = ln[cut:].lstrip(" ") if cut < len(ln) and ln[cut] == " " else ln[cut:]
         wrapped.append(ln)
     lines = wrapped
     H = 44 + pad + lh * (len(lines) + 2) + pad
