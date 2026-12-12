@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "citegrep"
-version = "0.2.2"
+version = "0.2.3"
 description = "Read-only, commit-cited, token-budgeted code search over SQLite FTS5, served over CLI, MCP and OpenAPI."
 readme = "README.md"
 requires-python = ">=3.11"
