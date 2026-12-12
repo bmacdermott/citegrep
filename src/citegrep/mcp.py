@@ -28,9 +28,11 @@ from citegrep.search import (
     SNIPPET_TOKENS_DEFAULT,
     SNIPPET_TOKENS_MAX,
     SearchError,
+    describe_repos,
     format_error,
     format_results,
     index_status,
+    indexed_repo_names,
     run_search,
 )
 
@@ -188,19 +190,19 @@ def span_tool_definition(repo_names: list[str]) -> dict:
     }
 
 
-def tool_definitions(span: SpanReader | None = None) -> list[dict]:
-    tools = _search_tools()
+def tool_definitions(span: SpanReader | None = None, repo_note: str = "") -> list[dict]:
+    tools = _search_tools(repo_note)
     if span is not None and span.names:
         tools.append(span_tool_definition(span.names))
     return tools
 
 
-def _search_tools() -> list[dict]:
+def _search_tools(repo_note: str = "") -> list[dict]:
     return [
         {
             "name": "repo_search",
             "title": "Search indexed repositories",
-            "description": SEARCH_DESCRIPTION,
+            "description": SEARCH_DESCRIPTION + repo_note,
             "inputSchema": search_input_schema(),
             "annotations": dict(_READ_ONLY, title="Search indexed repositories"),
         },
@@ -246,7 +248,7 @@ class McpServer:
     def __init__(
         self, db_path: str, status_path: str | None = None, *,
         metrics: SearchMetrics | None = None, transport: str = "mcp",
-        span: SpanReader | None = None,
+        span: SpanReader | None = None, list_repos: bool = True,
     ) -> None:
         self.db_path = db_path
         self.status_path = status_path
@@ -255,8 +257,23 @@ class McpServer:
         # Span retrieval is off unless the CLI hands over a reader built from
         # --span-repo. Search and status never touch it.
         self.span = span if span is not None and span.names else None
-        self.instructions = INSTRUCTIONS + (SPAN_INSTRUCTIONS if self.span else "")
-        self.tools = tool_definitions(self.span)
+        # Name the indexed repositories in the search tool's description and
+        # the server instructions, so a client knows what is searchable
+        # without calling repo_status first (--hide-repo-list turns it off).
+        self.list_repos = list_repos
+
+    def _repo_note(self) -> str:
+        # Read on each request: a newly indexed repository appears without a
+        # restart, and the lookup is one small read of the meta table.
+        return describe_repos(indexed_repo_names(self.db_path)) if self.list_repos else ""
+
+    @property
+    def instructions(self) -> str:
+        return INSTRUCTIONS + (SPAN_INSTRUCTIONS if self.span else "") + self._repo_note()
+
+    @property
+    def tools(self) -> list[dict]:
+        return tool_definitions(self.span, self._repo_note())
 
     # -- entry points ------------------------------------------------------
 

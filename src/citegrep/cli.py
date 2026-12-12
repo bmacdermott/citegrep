@@ -117,6 +117,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--legacy-sse", action="store_true", help="answer GET /mcp with an SSE stream for old clients")
     p.add_argument("--access-log", action="store_true", help="log HTTP requests to stderr")
+    p.add_argument(
+        "--hide-repo-list",
+        action="store_true",
+        help="do not name the indexed repositories in tool descriptions (repo_status still lists them)",
+    )
     _add_metrics_args(p)
     _add_span_args(p)
 
@@ -244,7 +249,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         if problem:
             sys.stderr.write("citegrep: cannot serve: %s\n" % problem)
             return EXIT_FAILURE
-        return serve_stdio(db_path, status_path, metrics=metrics, span=span)
+        return serve_stdio(db_path, status_path, metrics=metrics, span=span, list_repos=not args.hide_repo_list)
 
     from citegrep.http_server import DEFAULT_BIND, ServerConfig, serve_http
 
@@ -261,6 +266,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         access_log=args.access_log,
         metrics=metrics,
         span=span,
+        list_repos=not args.hide_repo_list,
     )
     return serve_http(config, args.port)
 
