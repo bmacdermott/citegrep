@@ -30,12 +30,14 @@ def serve_stdio(
     *,
     metrics: SearchMetrics | None = None,
     span: SpanReader | None = None,
+    list_repos: bool = True,
 ) -> int:
     proto_in = stdin if stdin is not None else sys.stdin.buffer
     proto_out = stdout if stdout is not None else sys.stdout.buffer
     saved_stdout = sys.stdout
     sys.stdout = sys.stderr
-    server = McpServer(db_path, status_path, metrics=metrics, transport="mcp_stdio", span=span)
+    server = McpServer(db_path, status_path, metrics=metrics, transport="mcp_stdio", span=span,
+                       list_repos=list_repos)
     sys.stderr.write("citegrep: MCP stdio server ready (db=%s)\n" % db_path)
     sys.stderr.flush()
     session_version: str | None = None

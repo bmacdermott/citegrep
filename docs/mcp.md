@@ -3,7 +3,11 @@
 [← README](../README.md)
 
 citegrep exposes two tools: `repo_search` and `repo_status`, plus
-`source_span` when span retrieval is enabled with `--span-repo`. All are
+`source_span` when span retrieval is enabled with `--span-repo`. The
+`repo_search` description and the server instructions end with
+`Indexed repositories: a, b, c.` (at most 20 names, then "and N more"), read
+from the index on each request, so a newly indexed repository appears without
+a restart; `--hide-repo-list` leaves the sentence out. All are
 annotated `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`
 and `openWorldHint: false`, and all use JSON Schema 2020-12 input schemas. Tool
 errors, such as a bad `limit` or an unusable query, come back as results with
