@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -529,22 +530,43 @@ class RepositoryBoundaryTest(unittest.TestCase):
         ok, payload = self.read(self.public, self.public_commit, "README.md")
         self.assertTrue(ok, payload)
 
-    def test_alternates_that_is_not_a_regular_file_is_refused_without_blocking(self):
+    def test_alternates_is_checked_before_any_git_command(self):
+        """Git itself opens objects/info/alternates (Git 2.56 does so during
+        rev-parse), so the check must come before any Git process. A named
+        pipe there would otherwise block until the Git timeout."""
         alternates = os.path.join(self.public, ".git", "objects", "info", "alternates")
         os.makedirs(os.path.dirname(alternates), exist_ok=True)
         os.mkfifo(alternates)
-        result = {}
-        worker = threading.Thread(target=lambda: result.update(
-            zip(("ok", "payload"), self.read(self.public, self.public_commit, "README.md"))), daemon=True)
-        worker.start()
-        worker.join(10)
-        if worker.is_alive():
-            # Unblock the reader so the test run can finish, then fail.
-            fd = os.open(alternates, os.O_WRONLY | os.O_NONBLOCK)
-            os.close(fd)
-            worker.join(5)
-            self.fail("the alternates check blocked on a named pipe")
-        self.assertEqual(result["payload"]["error"], "unsafe_repo")
+        with mock.patch.object(SpanReader, "_git", side_effect=AssertionError("git ran before the check")):
+            started = time.monotonic()
+            ok, payload = self.read(self.public, self.public_commit, "README.md")
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(payload["error"], "unsafe_repo")
+
+    def test_alternates_symlinks_are_refused(self):
+        alternates = os.path.join(self.public, ".git", "objects", "info", "alternates")
+        os.makedirs(os.path.dirname(alternates), exist_ok=True)
+        empty = os.path.join(self.tmp, "empty")
+        open(empty, "w").close()
+        for target in (empty, os.path.join(self.tmp, "missing")):
+            with self.subTest(target=os.path.basename(target)):
+                if os.path.lexists(alternates):
+                    os.unlink(alternates)
+                os.symlink(target, alternates)
+                ok, payload = self.read(self.public, self.public_commit, "README.md")
+                self.assertEqual(payload["error"], "unsafe_repo")
+
+    def test_linked_worktree(self):
+        worktree = os.path.join(self.tmp, "linked")
+        git(self.public, "worktree", "add", "-q", "--detach", worktree, self.public_commit)
+        ok, payload = self.read(worktree, self.public_commit, "README.md")
+        self.assertTrue(ok, payload)
+        # The linked worktree shares the main repository's object store, so
+        # an alternates file there applies to it too.
+        self.plant_alternates(os.path.join(self.private, ".git", "objects") + "\n")
+        ok, payload = self.read(worktree, self.private_commit, "secret_plan.txt")
+        self.assertEqual(payload["error"], "unsafe_repo")
+        self.assertNotIn("private roadmap", json.dumps(payload))
 
     def test_subdirectory_does_not_open_the_enclosing_repository(self):
         ok, payload = self.read(os.path.join(self.public, "docs"), self.public_commit, "README.md")

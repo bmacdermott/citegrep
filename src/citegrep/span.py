@@ -228,6 +228,79 @@ def git_env() -> dict:
     return env
 
 
+# Git administrative files read before any Git process runs (``.git`` in a
+# linked worktree, ``commondir``) are small; anything else is refused.
+_ADMIN_FILE_MAX = 4096
+
+
+def _read_admin_file(path: str) -> str | None:
+    """The stripped text of a small regular file, read without following a
+    final symlink or opening anything else; None if that is not possible."""
+    try:
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _ADMIN_FILE_MAX:
+            return None
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            data = os.read(fd, _ADMIN_FILE_MAX + 1)
+        finally:
+            os.close(fd)
+        return data.decode("utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _alternates_path(root: str) -> str | None:
+    """Where Git would look for ``objects/info/alternates`` for the
+    repository at ``root``, worked out from its layout without running Git:
+    a work tree whose ``.git`` is a directory, a linked worktree whose
+    ``.git`` file names its git directory (whose ``commondir`` names the
+    shared one), or a bare repository. None for anything else."""
+    dot_git = os.path.join(root, ".git")
+    try:
+        info = os.lstat(dot_git)
+    except FileNotFoundError:
+        info = None
+    except OSError:
+        return None
+    if info is not None and stat.S_ISDIR(info.st_mode):
+        git_dir = dot_git
+    elif info is not None and stat.S_ISREG(info.st_mode):
+        text = _read_admin_file(dot_git)
+        if not text or not text.startswith("gitdir:"):
+            return None
+        git_dir = os.path.join(root, text[len("gitdir:"):].strip())
+    elif info is None and _looks_bare(root):
+        git_dir = root  # a bare repository
+    else:
+        return None
+    common_dir = git_dir
+    if os.path.lexists(os.path.join(git_dir, "commondir")):
+        text = _read_admin_file(os.path.join(git_dir, "commondir"))
+        if not text:
+            return None
+        common_dir = os.path.join(git_dir, text)
+    return os.path.join(common_dir, "objects", "info", "alternates")
+
+
+def _looks_bare(path: str) -> bool:
+    return os.path.isfile(os.path.join(path, "HEAD")) and os.path.isdir(os.path.join(path, "objects"))
+
+
+def _inside_repository(root: str) -> bool:
+    """Whether an enclosing directory is a repository (has a ``.git`` entry,
+    or is laid out like a bare repository), i.e. ``root`` is a directory
+    inside one rather than outside any."""
+    path = os.path.realpath(root)
+    while True:
+        parent = os.path.dirname(path)
+        if parent == path:
+            return False
+        path = parent
+        if os.path.lexists(os.path.join(path, ".git")) or _looks_bare(path):
+            return True
+
+
 class SpanReader:
     """Reads spans from the allowlisted repositories ``{name: path}``."""
 
@@ -271,20 +344,40 @@ class SpanReader:
     def _check_repo(self, repo: str, root: str) -> None:
         """Refuse a repository whose reads could reach beyond it.
 
-        * The allowlisted path must be the repository itself: the top level
-          of a work tree, or the git directory of a bare repository. A
-          subdirectory would otherwise let Git discover, and serve, the
-          whole enclosing repository.
         * Its object store must not borrow from another one through
           ``objects/info/alternates``: Git reads such objects transparently
           and has no switch to turn the file off, so a commit known only to
-          a private repository could be read through this one.
+          another repository could be read through this one. Any alternates
+          entry that is not an empty regular file is refused. This is
+          decided from the directory layout and ``lstat`` alone, *before*
+          any Git process runs: Git opens the file itself (2.56 does so
+          during ``rev-parse``), so a named pipe there would otherwise block
+          until the Git timeout.
+        * The allowlisted path must be the repository itself: the top level
+          of a work tree (main or linked), or the directory of a bare
+          repository. A subdirectory would otherwise let Git discover, and
+          serve, the whole enclosing repository.
 
         Checked on every request, so a change after start-up is caught."""
+        alternates = _alternates_path(root)
+        if alternates is None:
+            if os.path.lexists(os.path.join(root, ".git")) or _inside_repository(root):
+                raise SpanError("unsafe_repo", "repo %r is not allowlisted at a repository's top level, or "
+                                "its .git entry is not a directory or gitdir file" % repo)
+            raise SpanError("git_error", "repo %r is not a Git repository" % repo)
+        try:
+            info = os.lstat(alternates)
+        except FileNotFoundError:
+            info = None
+        except OSError:
+            raise SpanError("unsafe_repo", "cannot check repo %r for alternates" % repo) from None
+        if info is not None and (not stat.S_ISREG(info.st_mode) or info.st_size > 0):
+            raise SpanError("unsafe_repo", "repo %r has an objects/info/alternates entry; it may borrow "
+                            "objects from another repository" % repo)
         lines = self._git(root, CHECK_REPO_ARGS).decode("utf-8", "surrogateescape").split("\n")
         if len(lines) < 5:
             raise SpanError("git_error", "git rev-parse gave unexpected output")
-        bare, in_git_dir, prefix, git_dir, alternates = lines[:5]
+        bare, in_git_dir, prefix, git_dir, git_alternates = lines[:5]
         if bare == "true":
             at_top = os.path.realpath(git_dir) == os.path.realpath(root)
         else:
@@ -292,20 +385,10 @@ class SpanReader:
         if not at_top:
             raise SpanError("unsafe_repo", "repo %r is not allowlisted at its repository's top level "
                             "(a work tree's top, or a bare repository's directory)" % repo)
-        # Decided from metadata alone, without opening the file: any content
-        # at all is refused (Git skips blank and comment lines, so a path can
-        # hide behind any amount of padding), and so is anything that is not
-        # a regular file (opening a named pipe would block).
-        alternates_file = os.path.join(root, alternates)
-        try:
-            info = os.stat(alternates_file)
-        except FileNotFoundError:
-            return
-        except OSError:
-            raise SpanError("unsafe_repo", "cannot check repo %r for alternates" % repo) from None
-        if not stat.S_ISREG(info.st_mode) or info.st_size > 0:
-            raise SpanError("unsafe_repo", "repo %r has an objects/info/alternates file; it may borrow "
-                            "objects from another repository" % repo)
+        # Git must agree about which file it consults; otherwise the check
+        # above examined the wrong one.
+        if os.path.realpath(os.path.join(root, git_alternates)) != os.path.realpath(alternates):
+            raise SpanError("unsafe_repo", "cannot verify where repo %r keeps its objects" % repo)
 
     def _check_commit(self, repo: str, root: str, commit: str) -> None:
         out = self._git(root, ["cat-file", "--batch-check"], stdin=commit.encode("ascii") + b"\n")
