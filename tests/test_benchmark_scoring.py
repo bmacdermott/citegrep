@@ -31,9 +31,6 @@ class VisibleHitTest(unittest.TestCase):
         self.assertFalse(visible_hit(results, "long.py", 1))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ExpectedLineTest(unittest.TestCase):
     """Benchmark labels use Git's line model (Pass B, B05)."""
@@ -61,3 +58,36 @@ class ExpectedLineTest(unittest.TestCase):
         with open(os.path.join(root, "scratch.txt"), "w") as fh:
             fh.write("Probe\n")
         self.assertEqual(expected_lines(root, {"path": "scratch.txt", "contains": "Probe"}), [])
+
+    def test_unusual_committed_names_are_taken_literally(self):
+        """Names Git would read as pathspec magic or that are all spaces
+        (round 3, R3-1)."""
+        import shutil
+        import tempfile
+        from _support import git, git_available
+        from compare_grep import expected_lines
+        if not git_available():
+            self.skipTest("git not available")
+        root = tempfile.mkdtemp(prefix="citegrep-label-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        git(root, "init", "-q")
+        names = (":note", "   ", "-dash", "*star", "a b")
+        for name in names:
+            with open(os.path.join(root, name), "w") as fh:
+                fh.write("Probe\n")
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "names")
+        for name in names:
+            with self.subTest(name=repr(name)):
+                self.assertEqual(expected_lines(root, {"path": name, "contains": "Probe"}), [1])
+        # A directory is not a label target.
+        os.makedirs(os.path.join(root, "dir"))
+        with open(os.path.join(root, "dir", "f"), "w") as fh:
+            fh.write("Probe\n")
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "dir")
+        self.assertEqual(expected_lines(root, {"path": "dir", "contains": "Probe"}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

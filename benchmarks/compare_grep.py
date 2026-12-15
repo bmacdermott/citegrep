@@ -135,26 +135,33 @@ def head_commit(repo: str) -> str:
     return proc.stdout.decode().strip() or "untracked"
 
 
-def expected_lines(repo: str, expect: dict) -> list[int]:
+def expected_lines(repo: str, expect: dict, git_mode: bool | None = None) -> list[int]:
     """Every line number containing ``expect["contains"]`` in
-    ``expect["path"]``, counted as Git counts lines (split on ``\\n`` only)
-    in the committed blob (``HEAD``), which is what citegrep indexes; the
-    working tree's file for a plain directory."""
-    if os.path.exists(os.path.join(repo, ".git")):
-        # Git mode, decided once: only the committed tree counts. A path
-        # that is not in HEAD is unavailable (an untracked file on disk is
-        # not what citegrep indexed); any other Git failure is an error.
-        listed = subprocess.run(["git", "-C", repo, "ls-tree", "--name-only", "HEAD", "--", expect["path"]],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    ``expect["path"]``, counted as Git counts lines (split on ``\\n`` only).
+    In Git mode (decided once per run by the caller; detected here when not
+    given) the committed blob in ``HEAD`` is read, which is what citegrep
+    indexes: a path that is not a file in ``HEAD`` is an unavailable label,
+    and any other Git failure stops the run. Otherwise the file on disk."""
+    path = expect["path"]
+    if git_mode is None:
+        git_mode = os.path.exists(os.path.join(repo, ".git"))
+    if git_mode:
+        # Literal pathspecs and a NUL-separated listing: ':note', '*star' or
+        # a name of spaces is that file, not pathspec magic or blank output.
+        env = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
+        listed = subprocess.run(["git", "-C", repo, "ls-tree", "-z", "--full-tree", "HEAD", "--", path],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, check=False)
         if listed.returncode != 0:
             raise SystemExit("git ls-tree failed in %s: %s" % (repo, listed.stderr.decode(errors="replace")))
-        if not listed.stdout.strip():
+        entries = [e.split(b"\t", 1) for e in listed.stdout.split(b"\0") if e]
+        is_file = any(len(e) == 2 and e[1] == path.encode() and e[0].split()[1] == b"blob" for e in entries)
+        if not is_file:
             return []
-        data = subprocess.run(["git", "-C", repo, "show", "HEAD:%s" % expect["path"]],
+        data = subprocess.run(["git", "-C", repo, "show", "HEAD:%s" % path],
                               stdout=subprocess.PIPE, check=True).stdout
     else:
         try:
-            with open(os.path.join(repo, *expect["path"].split("/")), "rb") as fh:
+            with open(os.path.join(repo, *path.split("/")), "rb") as fh:
                 data = fh.read()
         except FileNotFoundError:
             return []
@@ -238,7 +245,7 @@ def bench_repo(repo: str, query_file: str, runs: int, work: str) -> str:
     ambiguous: list[tuple[str, str, list[int]]] = []
     for i, q in enumerate(queries, 1):
         pattern = q.get("rg_pattern", q["query"])
-        candidates = expected_lines(repo, q["expect"])
+        candidates = expected_lines(repo, q["expect"], is_git)
         target = candidates[0] if candidates else None
         if len(candidates) > 1:
             ambiguous.append((q["query"], q["expect"]["path"], candidates))
