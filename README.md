@@ -361,19 +361,29 @@ the file that defines something outranks the files that mention it most.
 - Snippets default to 150 tokens (maximum 500), never exceed their budget, and
   are cut at whole lines only. When the matching line would fall outside the
   budget, the snippet starts just above it instead.
-- A whole response is capped at 2,400 tokens: once the next result would go
-  over, citegrep stops and sets `truncated: true`.
+- The results of one search are capped at 2,400 tokens, counting each
+  result's citation header and snippet (the text output's summary line and the
+  JSON or MCP envelope come on top): once the next result would go over,
+  citegrep stops and sets `truncated: true`.
 
 Each snippet line, separated by `\n` (and only `\n`), is exactly one of two
 forms:
 
 - **A source line:** the 1-based line number right-aligned in five columns, then
-  `| `, then the line's complete text, byte for byte (`%5d| text`). A line is
-  shown whole or not at all; it is never shortened.
+  `| `, then the line's complete text (`%5d| text`). A line is shown whole or
+  not at all; it is never shortened.
 - **The omission marker:** a line that is exactly `…` (U+2026), with no number.
   It stands for one or more lines of the result's window that are not shown: at
   the start (the snippet begins below the window's first line), at the end, or
   in place of everything when not even the first line to show fits the budget.
+
+Lines are counted and shown exactly as Git has them: a line ends at `\n` only,
+and its text is the file's bytes as UTF-8, including a `\r` before the `\n`, a
+bare `\r` and a leading byte-order mark. Line *n* of a snippet is line *n* of
+`git show <commit>:<path>`. The one exception is a file that is not valid
+UTF-8: its undecodable bytes are shown as U+FFFD, and the result is marked
+`lossy: true` (and `lossy` in the text header). Exact source spans refuse such
+files rather than show them inexactly.
 
 The marker cannot be mistaken for source: a source line whose text is `…`
 appears as `   12| …`, never as a bare `…`. Each result in the JSON also gives

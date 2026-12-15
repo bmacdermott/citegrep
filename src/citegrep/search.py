@@ -606,18 +606,34 @@ def numbered_snippet(
     return snip.text, snip.truncated
 
 
+_HEADER_UNSAFE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
+
+
+def _header_safe(value: str) -> str:
+    """Metadata as shown in a text header: control and line-separator
+    characters escaped (\\n, \\x1b, ...), so a file or symbol name cannot
+    start a new header or a fake numbered line. JSON keeps the raw value."""
+    return _HEADER_UNSAFE.sub(lambda m: m.group().encode("unicode_escape").decode("ascii"), value)
+
+
 def citation_header(hit: Mapping[str, Any]) -> str:
+    """``== repo:path:start-end | kind symbol | branch@commit | match ==``,
+    with the full commit ID, so a text citation can be passed straight to
+    source_span."""
     what = hit["kind"] + (" " + hit["symbol"] if hit.get("symbol") else "")
-    return "== %s:%s:%d-%d | %s | %s@%s | %s ==" % (
-        hit["repo"],
-        hit["path"],
+    header = "== %s:%s:%d-%d | %s | %s@%s | %s" % (
+        _header_safe(hit["repo"]),
+        _header_safe(hit["path"]),
         hit["start_line"],
         hit["end_line"],
-        what,
-        hit["branch"],
-        hit["commit"][:12],
+        _header_safe(what),
+        _header_safe(hit["branch"]),
+        hit["commit"],
         hit["match"],
     )
+    if hit.get("lossy"):
+        header += " | lossy: U+FFFD shown for bytes that are not valid UTF-8"
+    return header + " =="
 
 
 # --------------------------------------------------------------------------
@@ -678,7 +694,8 @@ def search(conn: sqlite3.Connection, params: SearchParams, observation: dict | N
             None if hit["match"] == "symbol" else focus,
             hit.get("focus_line"),
         )
-        cost = estimate_tokens(citation_header(hit) + "\n" + snip.text + "\n")
+        lossy = "\ufffd" in snip.text
+        cost = estimate_tokens(citation_header(dict(hit, lossy=lossy)) + "\n" + snip.text + "\n")
         if response_tokens + cost > RESPONSE_TOKENS_BUDGET:
             truncated = True
             break
@@ -698,6 +715,9 @@ def search(conn: sqlite3.Connection, params: SearchParams, observation: dict | N
                 "snippet": snip.text,
                 "snippet_truncated": snip.truncated,
                 "shown": list(snip.shown) if snip.shown else None,
+                # The shown text differs from the file's bytes: it contains
+                # U+FFFD, which may stand for bytes that are not valid UTF-8.
+                "lossy": lossy,
                 "tokens": estimate_tokens(snip.text),
                 "bytes": hit["bytes"],
             }

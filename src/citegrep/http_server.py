@@ -201,13 +201,16 @@ def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
         "type": "object",
         "required": [
             "repo", "path", "branch", "commit", "kind", "symbol", "start_line",
-            "end_line", "match", "score", "snippet", "snippet_truncated", "shown", "tokens", "bytes",
+            "end_line", "match", "score", "snippet", "snippet_truncated", "shown", "lossy", "tokens", "bytes",
         ],
         "properties": {
             "repo": {"type": "string"},
             "path": {"type": "string"},
             "branch": {"type": "string"},
-            "commit": {"type": "string", "description": "40-hex commit SHA, or 'untracked'."},
+            "commit": {
+                "type": "string",
+                "description": "Full commit ID (40 hex digits, or 64 in a SHA-256 repository), or 'untracked'.",
+            },
             "kind": {
                 "type": "string",
                 "enum": ["function", "async function", "class", "method", "module", "window"],
@@ -229,6 +232,13 @@ def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
                     "shown in the snippet, each complete; null when no whole line fit the budget."
                 ),
             }),
+            "lossy": {
+                "type": "boolean",
+                "description": (
+                    "True when the snippet contains U+FFFD, which may stand for bytes that are not "
+                    "valid UTF-8; otherwise every shown line is the file's line exactly."
+                ),
+            },
             "tokens": {"type": "integer", "description": "Snippet size in tokens (%s)." % ESTIMATOR},
             "bytes": {"type": "integer", "description": "Size of the whole chunk in bytes."},
         },
