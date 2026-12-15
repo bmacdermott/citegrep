@@ -142,14 +142,70 @@ defined; for concept queries it gets one keyword. The httpx set came with the
 project; the other six were written before looking at each repository's code,
 and only the expected file and line were checked afterwards.
 
-![Top-5 hit rates for citegrep and rg on seven repositories](docs/images/benchmark.svg)
+![Top-5 hits where the snippet shows the definition line, citegrep vs rg, on seven repositories](docs/images/benchmark.svg)
 
-**Results** (citegrep 0.2.1, schema 5, Python 3.13, SQLite 3.53.1,
+A hit is counted two ways:
+
+- **Shown:** the definition line is among the lines a top-5 snippet actually
+  shows. This is what an agent or a reader gets to see, and it is the headline
+  number. rg prints its matching lines, so all its hits are shown.
+- **Found:** the definition line is inside a top-5 result's chunk, whether or
+  not its snippet shows it. This measures whether ranking found the right
+  place. Results before 0.2.4 were published on this measure only, which
+  overstated what citegrep delivers (see the next section).
+
+**Results** (citegrep 0.2.4, schema 5, Python 3.13, SQLite 3.53.1,
 ripgrep 14.1.0, Linux x86_64; 20 runs per query; tokens are `chars/3`
 estimates and per-query medians). The first four repositories were used to
 find and fix ranking problems, so they flatter citegrep; the last three are a
-**held-out** set, written and run only after those fixes, with "before" showing
-schema 4 on the same queries.
+**held-out** set, written and run only after those fixes.
+
+| Repository | Language | Shown in top 5, citegrep / rg | Found, citegrep | Exact names shown, citegrep / rg | Concept shown, citegrep / rg | Median tokens citegrep / rg / rg -C 5 |
+|---|---|---|---|---|---|---|
+| httpx 0.28.1 | Python | 11/12 / 8/12 | 11/12 | 8/8 / 8/8 | 3/4 / 0/4 | 1,620 / 60 / 529 |
+| cobra 1.8.1 | Go | 7/12 / 7/12 | 10/12 | 6/6 / 6/6 | 1/6 / 1/6 | 1,810 / 174 / 1,021 |
+| express 4.21.2 | JavaScript | 8/12 / 7/12 | 9/12 | 7/7 / 7/7 | 1/5 / 0/5 | 1,684 / 28 / 156 |
+| disko | Nix | 5/11 / 4/11 | 8/11 | 3/3 / 0/3 | 2/8 / 4/8 | 1,282 / 1,180 / 5,466 |
+| bubbletea (held out) | Go | 9/12 / 7/12 | 11/12 | 7/7 / 7/7 | 2/5 / 0/5 | 1,742 / 26 / 195 |
+| ky (held out) | TypeScript | 6/10 / 6/10 | 7/10 | 4/4 / 4/4 | 2/6 / 2/6 | 1,801 / 3,014 / 15,896 |
+| neofetch (held out) | shell | 8/10 / 7/10 | 9/10 | 5/5 / 5/5 | 3/5 / 2/5 | 1,162 / 448 / 1,858 |
+
+Totals, shown: 31/47 against rg's 26/47 on the first four, and 23/32 against
+rg's 20/32 on the held-out three (found: 38/47 and 27/32). Per repository, cold
+indexing takes 0.19–0.77 s, the database is 2.9–10.9 MiB, and the citegrep
+search core answers in 1.4–1.8 ms p50 against 4.7–6.9 ms for rg (the
+`citegrep query` CLI adds about 40 ms of Python start-up).
+
+- **Exact names:** citegrep shows 40/40 and rg 37/40 (it misses disko's three
+  Nix options, which have no definition keyword to grep for). When you already
+  know the definition pattern, `rg 'class Foo'` or `rg 'func (c *T) Bar'`
+  answers in tens of tokens where citegrep returns up to 10 ranked snippets
+  (about 1,600 tokens). The gap closes when the pattern is common
+  (`def stream`: 379 vs 400 tokens).
+- **Concept queries:** citegrep shows the definition line for 14/39 against
+  rg's 9/39. It finds the right chunk far more often (25/39), but in 11 of
+  those the line falls outside the default 150-token snippet. Raising `max_snippet_tokens` (up to 500) shows
+  more of each chunk; reading the cited range with `source_span` or an editor
+  shows all of it.
+- **Tokens** rose about 8% from 0.2.3 because each header now carries the full
+  commit ID, so a citation can be passed straight to `source_span`.
+
+- **Known misses** include `basic auth header` on httpx (ranks
+  `BasicAuth._build_auth_header` second; the benchmark only counts the
+  `class BasicAuth` line) and ky's hook and progress options, which are defined
+  as TypeScript type members rather than functions.
+- One httpx file is excluded: `tests/models/whatwg.json` (WHATWG URL test
+  vectors) contains a Redis URL with a user name and password, which the DSN
+  rule blocks by design. It is listed in `filtered_secret_files`.
+
+### Earlier published results (0.2.1 to 0.2.3)
+
+Kept as published. They count a hit when the definition line is inside a
+returned chunk (the "found" measure above), even when the snippet does not
+show it; an independent audit of v0.2.3 showed that this overstates what a
+reader sees, most of all for concept queries (published 25/39; shown 14/39).
+Ranking did not change in 0.2.4: re-scored, v0.2.3 gives the same found and
+shown counts as v0.2.4. Measured with citegrep 0.2.1; "before" is schema 4.
 
 | Repository | Language | Top-5 hits citegrep / rg | Exact names citegrep / rg | Concept citegrep / rg | Median tokens citegrep / rg / rg -C 5 |
 |---|---|---|---|---|---|
@@ -161,27 +217,9 @@ schema 4 on the same queries.
 | ky (held out) | TypeScript | 7/10 / 6/10 (before: 1/10) | 4/4 / 4/4 | 3/6 / 2/6 | 1,674 / 3,014 / 15,896 |
 | neofetch (held out) | shell | 9/10 / 7/10 (before: 6/10) | 5/5 / 5/5 | 4/5 / 2/5 | 1,097 / 448 / 1,858 |
 
-Totals: 38/47 against rg's 26/47 on the first four, and 27/32 (up from 11/32)
-against rg's 20/32 on the held-out three. Per repository, cold indexing takes
-0.18–0.72 s, the database is 2.9–10.9 MiB, and the citegrep search core answers
-in 1.4–1.7 ms p50 against 4.7–6.8 ms for rg (the `citegrep query` CLI adds about
-40 ms of Python start-up).
-
-- **Exact names:** citegrep finds 40/40 and rg 37/40 (it misses disko's three
-  Nix options, which have no definition keyword to grep for). When you already
-  know the definition pattern, `rg 'class Foo'` or `rg 'func (c *T) Bar'`
-  answers in tens of tokens where citegrep returns up to 10 ranked snippets
-  (about 1,500 tokens). The gap closes when the pattern is common
-  (`def stream`: 379 vs 381 tokens).
-- **Concept queries:** citegrep finds 25/39 against rg's 9/39, usually with far
-  fewer tokens than `rg -C 5`.
-- **Known misses** include `basic auth header` on httpx (ranks
-  `BasicAuth._build_auth_header` second; the benchmark only counts the
-  `class BasicAuth` line) and ky's hook and progress options, which are defined
-  as TypeScript type members rather than functions.
-- One httpx file is excluded: `tests/models/whatwg.json` (WHATWG URL test
-  vectors) contains a Redis URL with a user name and password, which the DSN
-  rule blocks by design. It is listed in `filtered_secret_files`.
+Published totals: 38/47 against rg's 26/47 on the first four, and 27/32 (up
+from 11/32) against rg's 20/32 on the held-out three; concept queries 25/39
+against 9/39.
 
 ### Scaling
 
