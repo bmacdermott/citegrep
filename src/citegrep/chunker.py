@@ -200,7 +200,10 @@ def chunk_python(text: str) -> list[Chunk] | None:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            tree = ast.parse(text)
+            # A leading byte-order mark stays in the indexed text (it is part
+            # of Git's line 1) but not in the parser input, which would reject
+            # it. It adds no line, so the AST's line numbers are unaffected.
+            tree = ast.parse(text[1:] if text.startswith("\ufeff") else text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
 

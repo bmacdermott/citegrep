@@ -42,10 +42,13 @@ FILES = {
     "crlf.py": b"import os\r\n\r\ndef needle_crlf_py():\r\n    return 1\r\n",
     "bare_cr.py": b"x = 1\rdef needle_barecr_py():\n    return 2\n",
     "tabs.go": b"package main\n\nfunc needle_go() {\n\treturn\n}\n",
+    "bom.py": b"\xef\xbb\xbfclass Tiny:\n    def needle_bom_py(self):\n        return 3\n",
+    "bom.js": b"\xef\xbb\xbffunction needle_bom_js() {\n  return 1;\n}\n",
+    "literal.txt": "needle_literal keeps a real \ufffd character\n".encode(),
 }
 QUERIES = ["needle_lf", "needle_crlf", "needle_barecr_early", "needle_barecr", "needle_bom",
            "needle_invalid", "needle_nofinal", "needle_seps", "needle_seps2", "needle_crlf_py",
-           "needle_barecr_py", "needle_go"]
+           "needle_barecr_py", "needle_go", "needle_bom_py", "needle_bom_js", "needle_literal"]
 NUMBERED = re.compile(r"^ *(\d+)\| (.*)$", re.S)
 
 
@@ -121,7 +124,11 @@ class GitOracleTest(unittest.TestCase):
         for query in QUERIES:
             for result in self.results(query):
                 with self.subTest(path=result["path"]):
-                    self.assertEqual(bool(result.get("lossy")), result["path"] == "invalid.txt")
+                    # lossy is conservative: it is set whenever the shown text
+                    # contains U+FFFD, including a literal one (literal.txt).
+                    self.assertEqual(bool(result.get("lossy")), "\ufffd" in result["snippet"])
+                    if result["path"] == "invalid.txt":
+                        self.assertTrue(result["lossy"])
 
     def test_each_needle_is_cited_on_its_git_line(self):
         for query in QUERIES:
@@ -153,6 +160,19 @@ class GitOracleTest(unittest.TestCase):
                                                     for row in result["snippet"].split("\n")
                                                     if row != "…")}
                     self.assertEqual({x["line"]: x["text"] for x in span["lines"]}, shown)
+
+    def test_bom_python_keeps_its_ast_symbols(self):
+        """The BOM stays in the shown text but not in the parser input, so a
+        BOM-prefixed Python file keeps method-level chunks (Pass B, B03)."""
+        code, payload = run_search(self.db, {"query": "Tiny.needle_bom_py"})
+        self.assertEqual(code, 200)
+        top = payload["results"][0]
+        self.assertEqual((top["path"], top["match"], top["symbol"]), ("bom.py", "symbol", "Tiny.needle_bom_py"))
+
+    def test_bom_on_a_first_line_definition(self):
+        code, payload = run_search(self.db, {"query": "needle_bom_js"})
+        self.assertEqual(code, 200)
+        self.assertEqual((payload["results"][0]["path"], payload["results"][0]["match"]), ("bom.js", "symbol"))
 
     def test_text_output_carries_the_full_commit(self):
         ok, payload = run_search(self.db, {"query": "needle_lf"})
