@@ -157,8 +157,10 @@ A hit is counted two ways:
 **Results** (citegrep 0.2.4, schema 6, Python 3.13, SQLite 3.53.1,
 ripgrep 14.1.0, Linux x86_64; 20 runs per query; tokens are `chars/3`
 estimates and per-query medians). The first four repositories were used to
-find and fix ranking problems, so they flatter citegrep; the last three are a
-**held-out** set, written and run only after those fixes.
+find and fix ranking problems, so they flatter citegrep; the last three were
+**originally held out**: written and first run only after those fixes. They
+have been rerun on every release since, so they are no longer an untouched
+validation set.
 
 | Repository | Language | Shown in top 5, citegrep / rg | Found, citegrep | Exact names shown, citegrep / rg | Concept shown, citegrep / rg | Median tokens citegrep / rg / rg -C 5 |
 |---|---|---|---|---|---|---|
@@ -190,6 +192,12 @@ search core answers in 1.4–1.8 ms p50 against 4.7–6.9 ms for rg (the
 - **Tokens** rose about 8% from 0.2.3 because each header now carries the full
   commit ID, so a citation can be passed straight to `source_span`.
 
+- **Labels:** each query names a file and a text its target line contains; the
+  harness reads the line numbers from the committed blob, counting lines as
+  Git does. In 17 of the 79 queries that text occurs on more than one line
+  (`keyFile` on 28 lines of disko's `luks.nix`, for one); the harness lists
+  them and scores the first occurrence, as every earlier run did. Those
+  labels are weaker evidence than the unambiguous ones.
 - **Known misses** include `basic auth header` on httpx (ranks
   `BasicAuth._build_auth_header` second; the benchmark only counts the
   `class BasicAuth` line) and ky's hook and progress options, which are defined
@@ -204,8 +212,8 @@ Kept as published. They count a hit when the definition line is inside a
 returned chunk (the "found" measure above), even when the snippet does not
 show it; an independent audit of v0.2.3 showed that this overstates what a
 reader sees, most of all for concept queries (published 25/39; shown 14/39).
-Ranking did not change in 0.2.4: re-scored, v0.2.3 gives the same found and
-shown counts as v0.2.4. Measured with citegrep 0.2.1; "before" is schema 4.
+These hit counts did not change in 0.2.4: re-scored, v0.2.3 gives the same
+found and shown counts as v0.2.4. Measured with citegrep 0.2.1; "before" is schema 4.
 
 | Repository | Language | Top-5 hits citegrep / rg | Exact names citegrep / rg | Concept citegrep / rg | Median tokens citegrep / rg / rg -C 5 |
 |---|---|---|---|---|---|
