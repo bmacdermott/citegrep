@@ -140,15 +140,23 @@ def expected_lines(repo: str, expect: dict) -> list[int]:
     ``expect["path"]``, counted as Git counts lines (split on ``\\n`` only)
     in the committed blob (``HEAD``), which is what citegrep indexes; the
     working tree's file for a plain directory."""
-    blob = subprocess.run(["git", "-C", repo, "show", "HEAD:%s" % expect["path"]],
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
-    if blob.returncode == 0:
-        data = blob.stdout
+    if os.path.exists(os.path.join(repo, ".git")):
+        # Git mode, decided once: only the committed tree counts. A path
+        # that is not in HEAD is unavailable (an untracked file on disk is
+        # not what citegrep indexed); any other Git failure is an error.
+        listed = subprocess.run(["git", "-C", repo, "ls-tree", "--name-only", "HEAD", "--", expect["path"]],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        if listed.returncode != 0:
+            raise SystemExit("git ls-tree failed in %s: %s" % (repo, listed.stderr.decode(errors="replace")))
+        if not listed.stdout.strip():
+            return []
+        data = subprocess.run(["git", "-C", repo, "show", "HEAD:%s" % expect["path"]],
+                              stdout=subprocess.PIPE, check=True).stdout
     else:
         try:
             with open(os.path.join(repo, *expect["path"].split("/")), "rb") as fh:
                 data = fh.read()
-        except OSError:
+        except FileNotFoundError:
             return []
     needle = expect["contains"].encode("utf-8")
     return [n for n, line in enumerate(data.split(b"\n"), 1) if needle in line]

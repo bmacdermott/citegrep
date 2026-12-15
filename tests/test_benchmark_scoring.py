@@ -56,3 +56,8 @@ class ExpectedLineTest(unittest.TestCase):
         with open(os.path.join(root, "demo.txt"), "wb") as fh:
             fh.write(b"edited\nedited\nedited\nProbe\n")
         self.assertEqual(expected_lines(root, {"path": "demo.txt", "contains": "Probe"}), [2, 4])
+        # In a Git repository only the committed tree counts: an untracked
+        # file is not part of what citegrep indexed (round 2, R2-3).
+        with open(os.path.join(root, "scratch.txt"), "w") as fh:
+            fh.write("Probe\n")
+        self.assertEqual(expected_lines(root, {"path": "scratch.txt", "contains": "Probe"}), [])

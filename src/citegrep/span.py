@@ -234,8 +234,10 @@ _ADMIN_FILE_MAX = 4096
 
 
 def _read_admin_file(path: str) -> str | None:
-    """The stripped text of a small regular file, read without following a
-    final symlink or opening anything else; None if that is not possible."""
+    """The text of a small regular file with its trailing line ending
+    removed, exactly as Git reads ``.git`` and ``commondir`` (other spaces
+    and tabs are part of the path). Read without following a final symlink
+    or opening anything else; None if that is not possible."""
     try:
         info = os.lstat(path)
         if not stat.S_ISREG(info.st_mode) or info.st_size > _ADMIN_FILE_MAX:
@@ -245,7 +247,7 @@ def _read_admin_file(path: str) -> str | None:
             data = os.read(fd, _ADMIN_FILE_MAX + 1)
         finally:
             os.close(fd)
-        return data.decode("utf-8").strip()
+        return data.decode("utf-8").rstrip("\r\n")
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -267,19 +269,23 @@ def _alternates_path(root: str) -> str | None:
         git_dir = dot_git
     elif info is not None and stat.S_ISREG(info.st_mode):
         text = _read_admin_file(dot_git)
-        if not text or not text.startswith("gitdir:"):
+        if not text or not text.startswith("gitdir: ") or len(text) == len("gitdir: "):
             return None
-        git_dir = os.path.join(root, text[len("gitdir:"):].strip())
+        git_dir = os.path.join(root, text[len("gitdir: "):])
     elif info is None and _looks_bare(root):
         git_dir = root  # a bare repository
     else:
         return None
+    if not os.path.isdir(git_dir):
+        return None  # refused before Git runs, rather than let Git decide
     common_dir = git_dir
     if os.path.lexists(os.path.join(git_dir, "commondir")):
         text = _read_admin_file(os.path.join(git_dir, "commondir"))
         if not text:
             return None
         common_dir = os.path.join(git_dir, text)
+        if not os.path.isdir(common_dir):
+            return None
     return os.path.join(common_dir, "objects", "info", "alternates")
 
 
@@ -287,17 +293,28 @@ def _looks_bare(path: str) -> bool:
     return os.path.isfile(os.path.join(path, "HEAD")) and os.path.isdir(os.path.join(path, "objects"))
 
 
+def _has_git_entry(path: str) -> bool:
+    """Whether ``path`` has a ``.git`` that is evidence of a repository: a
+    directory laid out like a git directory, or a ``gitdir:`` file. An empty
+    ``.git`` directory is not."""
+    dot_git = os.path.join(path, ".git")
+    if os.path.isdir(dot_git) and not os.path.islink(dot_git):
+        return _looks_bare(dot_git)
+    text = _read_admin_file(dot_git)
+    return bool(text and text.startswith("gitdir: "))
+
+
 def _inside_repository(root: str) -> bool:
-    """Whether an enclosing directory is a repository (has a ``.git`` entry,
-    or is laid out like a bare repository), i.e. ``root`` is a directory
-    inside one rather than outside any."""
+    """Whether an enclosing directory is a repository (a work tree with a
+    real ``.git``, or a bare repository), i.e. ``root`` is a directory inside
+    one rather than outside any."""
     path = os.path.realpath(root)
     while True:
         parent = os.path.dirname(path)
         if parent == path:
             return False
         path = parent
-        if os.path.lexists(os.path.join(path, ".git")) or _looks_bare(path):
+        if _has_git_entry(path) or _looks_bare(path):
             return True
 
 
@@ -362,6 +379,7 @@ class SpanReader:
         alternates = _alternates_path(root)
         if alternates is None:
             if os.path.lexists(os.path.join(root, ".git")) or _inside_repository(root):
+                # A .git entry we cannot interpret, or a path inside a repository.
                 raise SpanError("unsafe_repo", "repo %r is not allowlisted at a repository's top level, or "
                                 "its .git entry is not a directory or gitdir file" % repo)
             raise SpanError("git_error", "repo %r is not a Git repository" % repo)
