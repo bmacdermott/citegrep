@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -501,6 +502,49 @@ class RepositoryBoundaryTest(unittest.TestCase):
         # Even the repository's own commits are refused while it borrows.
         ok, payload = self.read(self.public, self.public_commit, "README.md")
         self.assertEqual(payload["error"], "unsafe_repo")
+
+    def plant_alternates(self, content: str) -> None:
+        alternates = os.path.join(self.public, ".git", "objects", "info", "alternates")
+        os.makedirs(os.path.dirname(alternates), exist_ok=True)
+        with open(alternates, "w") as fh:
+            fh.write(content)
+
+    def test_padded_alternates_cannot_hide_the_borrowed_store(self):
+        """0.2.3 read only the first 4,096 bytes; blank lines before the
+        path hid it while Git still followed it."""
+        target = os.path.join(self.private, ".git", "objects")
+        for padding in ("\n" * 5000, " " * 5000 + "\n", "# comment\n" * 600):
+            with self.subTest(padding=repr(padding[:12])):
+                self.plant_alternates(padding + target + "\n")
+                ok, payload = self.read(self.public, self.private_commit, "secret_plan.txt")
+                self.assertFalse(ok)
+                self.assertEqual(payload["error"], "unsafe_repo")
+                self.assertNotIn("private roadmap", json.dumps(payload))
+
+    def test_any_nonempty_alternates_file_is_refused(self):
+        self.plant_alternates("\n")
+        ok, payload = self.read(self.public, self.public_commit, "README.md")
+        self.assertEqual(payload["error"], "unsafe_repo")
+        self.plant_alternates("")
+        ok, payload = self.read(self.public, self.public_commit, "README.md")
+        self.assertTrue(ok, payload)
+
+    def test_alternates_that_is_not_a_regular_file_is_refused_without_blocking(self):
+        alternates = os.path.join(self.public, ".git", "objects", "info", "alternates")
+        os.makedirs(os.path.dirname(alternates), exist_ok=True)
+        os.mkfifo(alternates)
+        result = {}
+        worker = threading.Thread(target=lambda: result.update(
+            zip(("ok", "payload"), self.read(self.public, self.public_commit, "README.md"))), daemon=True)
+        worker.start()
+        worker.join(10)
+        if worker.is_alive():
+            # Unblock the reader so the test run can finish, then fail.
+            fd = os.open(alternates, os.O_WRONLY | os.O_NONBLOCK)
+            os.close(fd)
+            worker.join(5)
+            self.fail("the alternates check blocked on a named pipe")
+        self.assertEqual(result["payload"]["error"], "unsafe_repo")
 
     def test_subdirectory_does_not_open_the_enclosing_repository(self):
         ok, payload = self.read(os.path.join(self.public, "docs"), self.public_commit, "README.md")

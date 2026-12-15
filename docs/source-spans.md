@@ -73,7 +73,7 @@ for the CLI the same line on stderr (`--json` also prints
 | `secret_detected` | The file's content matches a secret pattern (nothing about it is returned, not even its length) |
 | `line_out_of_range` | `end_line` is past the file's last line (the error gives `total_lines`) |
 | `not_utf8` | A line in the span is not valid UTF-8 |
-| `unsafe_repo` | The allowlisted path is not the repository's top level (a subdirectory, or a work tree's `.git` directory), or the repository borrows objects from another one through `objects/info/alternates` |
+| `unsafe_repo` | The allowlisted path is not the repository's top level (a subdirectory, or a work tree's `.git` directory), or the repository has an `objects/info/alternates` file (any content, or anything other than a regular file), through which Git would read another repository's objects |
 | `git_error` | Git failed or timed out, or the allowlisted path is not a usable repository |
 
 **Read-only guarantees.**

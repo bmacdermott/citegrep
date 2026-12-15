@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 import sys
 from typing import Any, Mapping
@@ -291,16 +292,20 @@ class SpanReader:
         if not at_top:
             raise SpanError("unsafe_repo", "repo %r is not allowlisted at its repository's top level "
                             "(a work tree's top, or a bare repository's directory)" % repo)
+        # Decided from metadata alone, without opening the file: any content
+        # at all is refused (Git skips blank and comment lines, so a path can
+        # hide behind any amount of padding), and so is anything that is not
+        # a regular file (opening a named pipe would block).
         alternates_file = os.path.join(root, alternates)
         try:
-            with open(alternates_file, "rb") as fh:
-                if fh.read(4096).strip():
-                    raise SpanError("unsafe_repo", "repo %r borrows objects from another repository "
-                                    "(objects/info/alternates)" % repo)
+            info = os.stat(alternates_file)
         except FileNotFoundError:
-            pass
+            return
         except OSError:
             raise SpanError("unsafe_repo", "cannot check repo %r for alternates" % repo) from None
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 0:
+            raise SpanError("unsafe_repo", "repo %r has an objects/info/alternates file; it may borrow "
+                            "objects from another repository" % repo)
 
     def _check_commit(self, repo: str, root: str, commit: str) -> None:
         out = self._git(root, ["cat-file", "--batch-check"], stdin=commit.encode("ascii") + b"\n")
