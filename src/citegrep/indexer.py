@@ -533,17 +533,22 @@ def compute_fingerprint(
 
 
 def read_db_fingerprint(db_path: str) -> str | None:
+    """The stored input fingerprint, or None (forcing a rebuild) when there
+    is no usable index or it was written with another schema."""
     if not os.path.isfile(db_path):
         return None
     try:
         conn = sqlite3.connect(readonly_uri(db_path), uri=True)
         try:
-            row = conn.execute("SELECT value FROM meta WHERE key = 'fingerprint'").fetchone()
+            rows = dict(conn.execute(
+                "SELECT key, value FROM meta WHERE key IN ('fingerprint', 'schema_version')").fetchall())
         finally:
             conn.close()
     except sqlite3.Error:
         return None
-    return row[0] if row else None
+    if rows.get("schema_version") != str(SCHEMA_VERSION):
+        return None
+    return rows.get("fingerprint")
 
 
 # --------------------------------------------------------------------------

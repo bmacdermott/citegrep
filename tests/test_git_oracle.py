@@ -163,3 +163,37 @@ class GitOracleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UpgradeTest(unittest.TestCase):
+    """An index built before 0.2.4 counted lines differently (a bare CR was a
+    line break), so it is refused, with a rebuild message, rather than
+    served with wrong citations (Pass B, B02)."""
+
+    def test_pre_024_index_is_refused_then_rebuilt(self):
+        if not git_available():
+            self.skipTest("git not available")
+        tmp = tempfile.mkdtemp(prefix="citegrep-upgrade-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        repo = os.path.join(tmp, "repo")
+        os.makedirs(repo)
+        git(repo, "init", "-q")
+        with open(os.path.join(repo, "mix"), "wb") as fh:
+            fh.write(b"A\rB\nProbe")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "mix")
+        db = os.path.join(tmp, "index.db")
+        self.assertEqual(build([repo], db)[0], 0)
+        # Mark it as written by 0.2.3 (schema 5, the old line model).
+        conn = sqlite3.connect(db)
+        conn.execute("UPDATE meta SET value = '5' WHERE key = 'schema_version'")
+        conn.commit()
+        conn.close()
+        code, payload = run_search(db, {"query": "Probe"})
+        self.assertEqual(code, 500)  # the existing status for a missing or wrong-schema index
+        self.assertIn("citegrep index", payload["error"])
+        # Indexing again replaces it (the producer version is in the fingerprint).
+        self.assertEqual(build([repo], db)[0], 0)
+        code, payload = run_search(db, {"query": "Probe"})
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["results"][0]["end_line"], 2)

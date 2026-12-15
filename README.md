@@ -154,7 +154,7 @@ A hit is counted two ways:
   place. Results before 0.2.4 were published on this measure only, which
   overstated what citegrep delivers (see the next section).
 
-**Results** (citegrep 0.2.4, schema 5, Python 3.13, SQLite 3.53.1,
+**Results** (citegrep 0.2.4, schema 6, Python 3.13, SQLite 3.53.1,
 ripgrep 14.1.0, Linux x86_64; 20 runs per query; tokens are `chars/3`
 estimates and per-query medians). The first four repositories were used to
 find and fix ranking problems, so they flatter citegrep; the last three are a
@@ -300,7 +300,7 @@ with predictions committed before the harness ran
 - **You already know the exact definition pattern.**
   `rg 'class Foo'` or `rg 'def bar'` returns one line, while citegrep returns up
   to 10 ranked snippets. On httpx that is about 24 tokens for rg against about
-  1,500 for citegrep (see the [benchmark](#benchmark)).
+  1,600 for citegrep (see the [benchmark](#benchmark)).
 - **You need every occurrence of something.** Results are ranked and capped,
   so citegrep returns about half the lines rg finds (median recall 0.35 at the
   default limit of 10, 0.53 at the maximum of 50) while using more tokens
