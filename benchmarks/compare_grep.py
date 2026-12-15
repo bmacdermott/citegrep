@@ -135,16 +135,29 @@ def head_commit(repo: str) -> str:
     return proc.stdout.decode().strip() or "untracked"
 
 
+def expected_lines(repo: str, expect: dict) -> list[int]:
+    """Every line number containing ``expect["contains"]`` in
+    ``expect["path"]``, counted as Git counts lines (split on ``\\n`` only)
+    in the committed blob (``HEAD``), which is what citegrep indexes; the
+    working tree's file for a plain directory."""
+    blob = subprocess.run(["git", "-C", repo, "show", "HEAD:%s" % expect["path"]],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+    if blob.returncode == 0:
+        data = blob.stdout
+    else:
+        try:
+            with open(os.path.join(repo, *expect["path"].split("/")), "rb") as fh:
+                data = fh.read()
+        except OSError:
+            return []
+    needle = expect["contains"].encode("utf-8")
+    return [n for n, line in enumerate(data.split(b"\n"), 1) if needle in line]
+
+
 def expected_line(repo: str, expect: dict) -> int | None:
-    path = os.path.join(repo, *expect["path"].split("/"))
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            for number, line in enumerate(fh, 1):
-                if expect["contains"] in line:
-                    return number
-    except OSError:
-        return None
-    return None
+    """The first line containing the expected text (see expected_lines)."""
+    lines = expected_lines(repo, expect)
+    return lines[0] if lines else None
 
 
 def window_hit(results: list[dict], path: str, target: int, k: int = 5) -> bool:
@@ -214,9 +227,13 @@ def bench_repo(repo: str, query_file: str, runs: int, work: str) -> str:
 
     # 3. context efficiency & hit quality
     rows = []
+    ambiguous: list[tuple[str, str, list[int]]] = []
     for i, q in enumerate(queries, 1):
         pattern = q.get("rg_pattern", q["query"])
-        target = expected_line(repo, q["expect"])
+        candidates = expected_lines(repo, q["expect"])
+        target = candidates[0] if candidates else None
+        if len(candidates) > 1:
+            ambiguous.append((q["query"], q["expect"]["path"], candidates))
         row = {"n": i, "category": q["category"], "query": q["query"], "pattern": pattern, "target": target}
         if rg:
             out = run([rg, "-n", "--no-heading", "--color", "never", "--sort", "path", "-F", pattern, "."], cwd=repo)[1]
@@ -307,6 +324,12 @@ def bench_repo(repo: str, query_file: str, runs: int, work: str) -> str:
                 out.append("- `%s`: %s" % (r["query"], reason))
         else:
             out.append("- none in this query set")
+    if ambiguous:
+        out.append("")
+        out.append("**Ambiguous labels** (the expected text is on several lines; the first is scored):")
+        out.append("")
+        for query, path, lines in ambiguous:
+            out.append("- `%s`: %s lines %s" % (query, path, ", ".join(map(str, lines))))
     return "\n".join(out)
 
 

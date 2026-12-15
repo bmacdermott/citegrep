@@ -86,8 +86,8 @@ class GitOracleTest(unittest.TestCase):
         return lines
 
     def results(self, query):
-        ok, payload = run_search(self.db, {"query": query, "limit": 20})
-        self.assertTrue(ok, payload)
+        code, payload = run_search(self.db, {"query": query, "limit": 20})
+        self.assertEqual(code, 200, payload)
         return payload["results"]
 
     def test_every_chunk_is_the_blob_lines_it_cites(self):
@@ -175,8 +175,8 @@ class GitOracleTest(unittest.TestCase):
         self.assertEqual((payload["results"][0]["path"], payload["results"][0]["match"]), ("bom.js", "symbol"))
 
     def test_text_output_carries_the_full_commit(self):
-        ok, payload = run_search(self.db, {"query": "needle_lf"})
-        self.assertTrue(ok)
+        code, payload = run_search(self.db, {"query": "needle_lf"})
+        self.assertEqual(code, 200)
         header = next(line for line in format_results(payload).split("\n") if line.startswith("== "))
         self.assertIn(self.commit, header)
 

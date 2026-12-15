@@ -33,8 +33,8 @@ class FilteredSubstringTest(TempIndexCase):
             write(root, "group/%d.txt" % i, "zzmidpartzz\n")
         write(root, "single.txt", "zzmidpartzz " + "extra " * 50 + "\n")
         self.assertEqual(build([root], self.db)[0], 0)
-        ok, payload = run_search(self.db, {"query": "midpart", "path_glob": "single.txt"})
-        self.assertTrue(ok, payload)
+        code, payload = run_search(self.db, {"query": "midpart", "path_glob": "single.txt"})
+        self.assertEqual(code, 200, payload)
         self.assertEqual([r["path"] for r in payload["results"]], ["single.txt"])
 
 
@@ -78,14 +78,15 @@ class LimitIndicatorTest(TempIndexCase):
         self.assertEqual(build([os.path.join(self.tmp, "repo")], self.db)[0], 0)
 
     def test_limit_reached_is_reported(self):
-        ok, payload = run_search(self.db, {"query": "alpha", "limit": 1})
-        self.assertTrue(ok)
+        code, payload = run_search(self.db, {"query": "alpha", "limit": 1})
+        self.assertEqual(code, 200)
         self.assertEqual(len(payload["results"]), 1)
         self.assertTrue(payload["limit_reached"])
         self.assertIn("limit", format_results(payload).split("\n")[-1])
 
     def test_not_reported_below_the_limit(self):
-        ok, payload = run_search(self.db, {"query": "alpha", "limit": 10})
+        code, payload = run_search(self.db, {"query": "alpha", "limit": 10})
+        self.assertEqual(code, 200)
         self.assertFalse(payload["limit_reached"])
         self.assertNotIn("more matches may exist", format_results(payload))
 
@@ -103,8 +104,8 @@ class HeaderEscapingTest(TempIndexCase):
         git(root, "add", "-A")
         git(root, "commit", "-qm", "names")
         self.assertEqual(build([root], self.db)[0], 0)
-        ok, payload = run_search(self.db, {"query": "needle"})
-        self.assertTrue(ok, payload)
+        code, payload = run_search(self.db, {"query": "needle"})
+        self.assertEqual(code, 200, payload)
         self.assertEqual(payload["results"][0]["path"], name)  # JSON keeps the raw name
         text = format_results(payload)
         self.assertEqual(sum(1 for line in text.split("\n") if line.startswith("== ")), 1)

@@ -202,14 +202,26 @@ class PathologicalInputTest(unittest.TestCase):
                     self.assertLess(time.perf_counter() - started, 0.5)
 
     def test_many_definitions_index_in_linear_time(self):
+        """Indexing time grows linearly with the number of definitions.
+        Measured as a ratio between two sizes, so the test does not depend
+        on the machine's speed: 4x the definitions must take well under 8x
+        the time (v0.2.3's quadratic lookup took about 12x)."""
         tmp = tempfile.mkdtemp(prefix="citegrep-defs-")
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        write(tmp, "repo/many.sh", "".join("f%d() {\n" % i for i in range(128_000)))
-        started = time.perf_counter()
-        code, summary = build(os.path.join(tmp, "repo"), os.path.join(tmp, "index.db"),
-                              fts_max_bytes=4 << 20)
-        self.assertEqual(code, 0, summary)
-        self.assertLess(time.perf_counter() - started, 6)
+
+        def best_time(n):
+            write(tmp, "repo%d/many.sh" % n, "".join("f%d() {\n" % i for i in range(n)))
+            times = []
+            for attempt in range(2):
+                started = time.perf_counter()
+                code, summary = build(os.path.join(tmp, "repo%d" % n),
+                                      os.path.join(tmp, "index%d-%d.db" % (n, attempt)), fts_max_bytes=4 << 20)
+                times.append(time.perf_counter() - started)
+                self.assertEqual(code, 0, summary)
+            return min(times)
+
+        small, large = best_time(16_000), best_time(64_000)
+        self.assertLess(large / small, 8, "16k: %.2fs, 64k: %.2fs" % (small, large))
 
 
 GO_COMMAND = (

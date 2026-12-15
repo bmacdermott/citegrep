@@ -33,3 +33,26 @@ class VisibleHitTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExpectedLineTest(unittest.TestCase):
+    """Benchmark labels use Git's line model (Pass B, B05)."""
+
+    def test_bare_cr_does_not_shift_the_target(self):
+        import shutil
+        import tempfile
+        from _support import git, git_available
+        from compare_grep import expected_lines
+        if not git_available():
+            self.skipTest("git not available")
+        root = tempfile.mkdtemp(prefix="citegrep-label-")
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        git(root, "init", "-q")
+        with open(os.path.join(root, "demo.txt"), "wb") as fh:
+            fh.write(b"one\rtwo\nProbe\nthird\nProbe again\n")
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "demo")
+        # The working tree may differ from the pinned commit; the label must not.
+        with open(os.path.join(root, "demo.txt"), "wb") as fh:
+            fh.write(b"edited\nedited\nedited\nProbe\n")
+        self.assertEqual(expected_lines(root, {"path": "demo.txt", "contains": "Probe"}), [2, 4])
