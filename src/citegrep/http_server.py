@@ -47,6 +47,7 @@ from citegrep.search import (
     MAX_QUERY_LEN,
     RESPONSE_TOKENS_BUDGET,
     SNIPPET_TOKENS_DEFAULT,
+    SEARCH_PARAMETERS,
     SNIPPET_TOKENS_MAX,
     SearchError,
     describe_repos,
@@ -168,8 +169,9 @@ def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
     Documents ``POST /repo_search`` and ``GET /`` only; ``GET /repo_search``
     is served but left out so tool-server clients register one search tool."""
     budget_note = (
-        "Snippets default to %d tokens (max %d per result); the response is capped "
-        "at %d tokens. Tokens are estimated as %s (%d characters per token)."
+        "Snippets default to %d tokens (max %d per result); the results (citation header "
+        "plus snippet each) of one search stop at %d tokens, not counting the rest of "
+        "the response. Tokens are estimated as %s (%d characters per token)."
         % (SNIPPET_TOKENS_DEFAULT, SNIPPET_TOKENS_MAX, RESPONSE_TOKENS_BUDGET, ESTIMATOR, CHARS_PER_TOKEN)
     )
     search_props = {
@@ -201,13 +203,16 @@ def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
         "type": "object",
         "required": [
             "repo", "path", "branch", "commit", "kind", "symbol", "start_line",
-            "end_line", "match", "score", "snippet", "snippet_truncated", "shown", "tokens", "bytes",
+            "end_line", "match", "score", "snippet", "snippet_truncated", "shown", "lossy", "tokens", "bytes",
         ],
         "properties": {
             "repo": {"type": "string"},
             "path": {"type": "string"},
             "branch": {"type": "string"},
-            "commit": {"type": "string", "description": "40-hex commit SHA, or 'untracked'."},
+            "commit": {
+                "type": "string",
+                "description": "Full commit ID (40 hex digits, or 64 in a SHA-256 repository), or 'untracked'.",
+            },
             "kind": {
                 "type": "string",
                 "enum": ["function", "async function", "class", "method", "module", "window"],
@@ -229,6 +234,13 @@ def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
                     "shown in the snippet, each complete; null when no whole line fit the budget."
                 ),
             }),
+            "lossy": {
+                "type": "boolean",
+                "description": (
+                    "True when the snippet contains U+FFFD, which may stand for bytes that are not "
+                    "valid UTF-8; otherwise every shown line is the file's line exactly."
+                ),
+            },
             "tokens": {"type": "integer", "description": "Snippet size in tokens (%s)." % ESTIMATOR},
             "bytes": {"type": "integer", "description": "Size of the whole chunk in bytes."},
         },
@@ -237,7 +249,7 @@ def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
         "type": "object",
         "required": [
             "query", "limit", "max_snippet_tokens", "filters", "index",
-            "total", "truncated", "budget", "results",
+            "total", "truncated", "limit_reached", "budget", "results",
         ],
         "properties": {
             "query": {"type": "string"},
@@ -259,7 +271,14 @@ def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
                 },
             },
             "total": {"type": "integer"},
-            "truncated": {"type": "boolean"},
+            "truncated": {
+                "type": "boolean",
+                "description": "The token budget ran out before the result limit.",
+            },
+            "limit_reached": {
+                "type": "boolean",
+                "description": "As many results as limit allows were returned; more matches may exist.",
+            },
             "budget": {
                 "type": "object",
                 "properties": {
@@ -306,6 +325,7 @@ def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
                                     "type": "object",
                                     "required": ["query"],
                                     "properties": search_props,
+                                    "additionalProperties": False,
                                 }
                             }
                         },
@@ -540,7 +560,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, build_openapi("http://%s" % host if host else None, note))
         elif route == "/repo_search":
             query = urllib.parse.urlsplit(self.path).query
-            params = {k: v[0] for k, v in urllib.parse.parse_qs(query, keep_blank_values=True).items()}
+            # GET is a convenience for curl and browsers: keys other than search
+            # parameters (a cache-buster, say) are ignored rather than refused.
+            params = {k: v[0] for k, v in urllib.parse.parse_qs(query, keep_blank_values=True).items()
+                      if k in SEARCH_PARAMETERS}
             code, payload = self._search(params)
             self._send_json(code, payload)
         elif route == "/mcp":
@@ -610,7 +633,8 @@ class Handler(BaseHTTPRequestHandler):
         # the body wins.
         query = urllib.parse.urlsplit(self.path).query
         for key, values in urllib.parse.parse_qs(query, keep_blank_values=True).items():
-            params.setdefault(key, values[0])
+            if key in SEARCH_PARAMETERS:
+                params.setdefault(key, values[0])
         code, payload = self._search(params)
         self._send_json(code, payload)
 

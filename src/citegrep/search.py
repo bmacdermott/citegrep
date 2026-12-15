@@ -57,7 +57,10 @@ PATH_MATCH_LIMIT = 20
 AUX_WEIGHT = 0.5
 CONTENT_PREFETCH_FACTOR = 3
 CONTENT_PREFETCH_MIN = 30
-TRIGRAM_PREFETCH = 500
+# Every parameter repo_search accepts, from any transport. Anything else is
+# refused (a misspelled filter would otherwise silently widen the search);
+# the MCP and OpenAPI schemas are tested against this list.
+SEARCH_PARAMETERS = ("query", "limit", "max_snippet_tokens", "repo", "extension", "path_glob")
 FOCUS_CONTEXT_LINES = 2
 
 _FTS_KEYWORDS = {"and", "or", "not", "near"}
@@ -159,6 +162,10 @@ def validate_params(raw: Mapping[str, Any]) -> SearchParams:
     """Validate untrusted parameters from any transport."""
     if not isinstance(raw, Mapping):
         raise ValidationError("parameters must be an object")
+    unknown = sorted(str(k) for k in raw if k not in SEARCH_PARAMETERS)
+    if unknown:
+        raise ValidationError("unknown parameter(s): %s (accepted: %s)"
+                              % (", ".join(unknown), ", ".join(SEARCH_PARAMETERS)))
     query = raw.get("query")
     if isinstance(query, (int, float)) and not isinstance(query, bool):
         query = str(query)
@@ -463,27 +470,19 @@ def _content_hits(conn, params: SearchParams, limit: int, strategies: list[str] 
 
 def _trigram_hits(conn, params: SearchParams, term: str, limit: int) -> list[dict]:
     phrase = '"%s"' % term.replace('"', '""')
+    # The repo/extension/path filters apply inside the ranked query, before
+    # its LIMIT (v0.2.3 filtered the top 500 matches afterwards, which could
+    # drop the only match in scope when many out-of-scope chunks ranked higher).
+    fsql, fargs = _filters(params, "c.repo", "c.path")
+    sql = (
+        "SELECT %s FROM fts_symbols AS t JOIN chunks AS c ON c.id = t.rowid "
+        "JOIN fts AS f ON f.rowid = c.id WHERE fts_symbols MATCH ?%s ORDER BY t.rank LIMIT ?"
+    ) % (_CHUNK_COLS, fsql)
     try:
-        ids = [
-            r[0]
-            for r in conn.execute(
-                "SELECT rowid FROM fts_symbols WHERE fts_symbols MATCH ? ORDER BY rank LIMIT ?",
-                (phrase, TRIGRAM_PREFETCH),
-            )
-        ]
+        rows = conn.execute(sql, [phrase, *fargs, limit]).fetchall()
     except sqlite3.OperationalError:
         return []
-    if not ids:
-        return []
-    fsql, fargs = _filters(params, "c.repo", "c.path")
-    sql = "SELECT %s FROM chunks AS c JOIN fts AS f ON f.rowid = c.id WHERE c.id IN (%s)%s" % (
-        _CHUNK_COLS,
-        ",".join("?" * len(ids)),
-        fsql,
-    )
-    order = {rowid: i for i, rowid in enumerate(ids)}
-    rows = sorted(conn.execute(sql, [*ids, *fargs]).fetchall(), key=lambda r: order[r[0]])
-    return [_row_to_hit(r, "trigram") for r in rows[:limit]]
+    return [_row_to_hit(r, "trigram") for r in rows]
 
 
 def _path_hits(conn, params: SearchParams, term: str) -> list[dict]:
@@ -606,18 +605,34 @@ def numbered_snippet(
     return snip.text, snip.truncated
 
 
+_HEADER_UNSAFE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
+
+
+def header_safe(value: str) -> str:
+    """Metadata as shown in a text header: control and line-separator
+    characters escaped (\\n, \\x1b, ...), so a file or symbol name cannot
+    start a new header or a fake numbered line. JSON keeps the raw value."""
+    return _HEADER_UNSAFE.sub(lambda m: m.group().encode("unicode_escape").decode("ascii"), value)
+
+
 def citation_header(hit: Mapping[str, Any]) -> str:
+    """``== repo:path:start-end | kind symbol | branch@commit | match ==``,
+    with the full commit ID, so a text citation can be passed straight to
+    source_span."""
     what = hit["kind"] + (" " + hit["symbol"] if hit.get("symbol") else "")
-    return "== %s:%s:%d-%d | %s | %s@%s | %s ==" % (
-        hit["repo"],
-        hit["path"],
+    header = "== %s:%s:%d-%d | %s | %s@%s | %s" % (
+        header_safe(hit["repo"]),
+        header_safe(hit["path"]),
         hit["start_line"],
         hit["end_line"],
-        what,
-        hit["branch"],
-        hit["commit"][:12],
+        header_safe(what),
+        header_safe(hit["branch"]),
+        hit["commit"],
         hit["match"],
     )
+    if hit.get("lossy"):
+        header += " | lossy: contains U+FFFD, which may stand for bytes that are not valid UTF-8"
+    return header + " =="
 
 
 # --------------------------------------------------------------------------
@@ -678,7 +693,8 @@ def search(conn: sqlite3.Connection, params: SearchParams, observation: dict | N
             None if hit["match"] == "symbol" else focus,
             hit.get("focus_line"),
         )
-        cost = estimate_tokens(citation_header(hit) + "\n" + snip.text + "\n")
+        lossy = "\ufffd" in snip.text
+        cost = estimate_tokens(citation_header(dict(hit, lossy=lossy)) + "\n" + snip.text + "\n")
         if response_tokens + cost > RESPONSE_TOKENS_BUDGET:
             truncated = True
             break
@@ -698,6 +714,9 @@ def search(conn: sqlite3.Connection, params: SearchParams, observation: dict | N
                 "snippet": snip.text,
                 "snippet_truncated": snip.truncated,
                 "shown": list(snip.shown) if snip.shown else None,
+                # The shown text differs from the file's bytes: it contains
+                # U+FFFD, which may stand for bytes that are not valid UTF-8.
+                "lossy": lossy,
                 "tokens": estimate_tokens(snip.text),
                 "bytes": hit["bytes"],
             }
@@ -721,6 +740,9 @@ def search(conn: sqlite3.Connection, params: SearchParams, observation: dict | N
         },
         "total": len(results),
         "truncated": truncated,
+        # As many results as the limit allows were returned, so more matches
+        # may exist. Distinct from truncated (the token budget ran out).
+        "limit_reached": len(results) == params.limit,
         "budget": {
             "per_result_tokens": params.max_snippet_tokens,
             "per_result_max_tokens": SNIPPET_TOKENS_MAX,
@@ -843,9 +865,9 @@ def format_results(payload: Mapping[str, Any]) -> str:
     if not results:
         return "repo_search %s: no matches (repo=%s, extension=%s, path_glob=%s)" % (
             json.dumps(payload.get("query"), ensure_ascii=False),
-            filters.get("repo") or "-",
-            filters.get("extension") or "-",
-            filters.get("path_glob") or "-",
+            header_safe(filters.get("repo") or "-"),
+            header_safe(filters.get("extension") or "-"),
+            header_safe(filters.get("path_glob") or "-"),
         )
     budget = payload.get("budget") or {}
     lines = [
@@ -868,6 +890,12 @@ def format_results(payload: Mapping[str, Any]) -> str:
         lines.append(
             "[truncated: the %d-token response budget was reached; narrow the query "
             "or add repo/extension/path_glob filters]" % RESPONSE_TOKENS_BUDGET
+        )
+    elif payload.get("limit_reached"):
+        lines.append("")
+        lines.append(
+            "[limit reached: %d result(s) returned and more matches may exist; raise limit "
+            "or narrow the query]" % len(results)
         )
     return "\n".join(lines)
 

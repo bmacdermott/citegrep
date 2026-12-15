@@ -73,15 +73,16 @@ for the CLI the same line on stderr (`--json` also prints
 | `secret_detected` | The file's content matches a secret pattern (nothing about it is returned, not even its length) |
 | `line_out_of_range` | `end_line` is past the file's last line (the error gives `total_lines`) |
 | `not_utf8` | A line in the span is not valid UTF-8 |
-| `unsafe_repo` | The allowlisted path is not the repository's top level (a subdirectory, or a work tree's `.git` directory), or the repository borrows objects from another one through `objects/info/alternates` |
+| `unsafe_repo` | The allowlisted path is not the repository's top level (a subdirectory, or a work tree's `.git` directory), or its `.git` entry is neither a directory nor a `gitdir:` file, or the repository has an `objects/info/alternates` entry that is not an empty regular file (any content, a symlink, a pipe), through which Git would read another repository's objects. This is checked from the directory layout before any Git command runs, because Git opens that file itself |
 | `git_error` | Git failed or timed out, or the allowlisted path is not a usable repository |
 
 **Read-only guarantees.**
 
 - Exactly four Git commands, each run as `git -C <allowlisted path>` without
   a shell and with a 10-second timeout: `git rev-parse` (the path is the
-  repository itself, not a directory inside one, and where its alternates
-  file is), `git cat-file --batch-check` (the
+  repository itself, not a directory inside one, and Git agrees on where its
+  alternates file is; that file is checked from the directory layout before
+  any Git command runs), `git cat-file --batch-check` (the
   commit exists and is a commit), `git ls-tree --full-tree -z --long <commit> --
   <path>` (the file's blob, mode and size) and `git cat-file blob <blob>`.
 - Every inherited `GIT_*` environment variable is removed, then

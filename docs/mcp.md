@@ -33,4 +33,15 @@ header; a request without one is answered in the 2025 shape. Over stdio, a
 session that opens with `initialize` keeps the version it negotiated, and any
 other session is treated as 2026-07-28.
 
-Over stdio, stdout carries only JSON-RPC messages. Logs go to stderr.
+Over stdio, stdout carries only JSON-RPC messages. Logs go to stderr. Each
+message is one line of at most 1 MiB (1,048,576 bytes, counting the
+terminating newline). A longer line is answered with a JSON-RPC parse error
+(`-32700`, "line too long"), skipped without being held in memory, and the
+session continues with the next line.
+
+`repo_search` refuses arguments it does not accept (`query`, `limit`,
+`max_snippet_tokens`, `repo`, `extension`, `path_glob`), naming them in the
+error. The same holds for the JSON body of `POST /repo_search` on the OpenAPI
+server; URL query-string keys on `GET` and `POST /repo_search` that are not
+search parameters are ignored, so a cache-busting key does not break a
+request.

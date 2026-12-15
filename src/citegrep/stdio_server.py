@@ -22,6 +22,11 @@ if TYPE_CHECKING:
     from citegrep.span import SpanReader
 
 
+# The longest JSON-RPC line read from stdin. MCP messages from a client are
+# small; a longer line is answered with a parse error and skipped, so a
+# runaway client cannot make the server buffer without limit.
+MAX_LINE_BYTES = 1 << 20
+
 def serve_stdio(
     db_path: str,
     status_path: str | None = None,
@@ -43,9 +48,24 @@ def serve_stdio(
     session_version: str | None = None
     metrics_context = {"session_id": uuid4().hex} if metrics is not None else {}
     try:
-        for raw in proto_in:
-            line = raw.strip()
-            if not line:
+        while True:
+            raw = proto_in.readline(MAX_LINE_BYTES + 1)
+            if not raw:
+                break
+            too_long = len(raw) > MAX_LINE_BYTES
+            if too_long:
+                # Skip the rest of the line without buffering it.
+                while raw and not raw.endswith(b"\n"):
+                    raw = proto_in.readline(1 << 16)
+            line = b"" if too_long else raw.strip()
+            if not line and not too_long:
+                continue
+            if too_long:
+                message = None
+                response = error_response(None, PARSE_ERROR, "Parse error: line too long (max %d bytes)"
+                                          % MAX_LINE_BYTES)
+                proto_out.write(jsonio.dumps(response, separators=(",", ":")).encode("utf-8") + b"\n")
+                proto_out.flush()
                 continue
             try:
                 message = jsonio.loads(line)

@@ -267,9 +267,12 @@ def find_secret(text: str) -> str | None:
 
 
 def decode_text(data: bytes) -> str:
-    """Decode file bytes for indexing: UTF-8 (BOM stripped), undecodable
-    bytes and stray NULs past the sniff window replaced with U+FFFD."""
-    return data.decode("utf-8-sig", errors="replace").replace("\x00", "\ufffd")
+    """Decode file bytes for indexing as UTF-8, keeping every character the
+    file has (a byte-order mark, carriage returns), so a line of the text is
+    exactly the line Git shows. Only bytes that are not valid UTF-8, and stray
+    NULs past the sniff window, become U+FFFD; search marks snippets that
+    contain it as ``lossy``."""
+    return data.decode("utf-8", errors="replace").replace("\x00", "\ufffd")
 
 
 class FileFilter:

@@ -18,8 +18,11 @@
 * Everything else is cut into deterministic 50-line windows with a 10-line
   overlap (``window`` chunks).
 
-Line numbers are 1-based and count ``\\n``, ``\\r\\n`` and ``\\r`` as line
-breaks, exactly like Python's own tokenizer and most editors.
+Line numbers are 1-based and count ``\\n`` only, exactly as Git does, so a
+cited line range is the same range ``git show <commit>:<path>`` has. A line
+keeps any ``\\r`` it ends with. Python files containing a bare ``\\r`` (which
+Python's parser counts as a line break and Git does not) are cut into
+windows instead of AST chunks.
 """
 
 from __future__ import annotations
@@ -34,7 +37,8 @@ WIN_OVERLAP = 10
 MAX_CHUNK_LINES = 200
 PYTHON_SUFFIXES = (".py", ".pyi")
 
-_LINE_BREAK = re.compile(r"\r\n|\r|\n")
+# A carriage return that does not start a CRLF pair.
+_BARE_CR = re.compile(r"\r(?!\n)")
 
 # Identifier splitting for the FTS ``terms`` column. ``_IDENT`` matches the
 # same runs the ``unicode61 tokenchars '_-.'`` tokenizer keeps together, so
@@ -103,7 +107,9 @@ def identifier_terms(text: str) -> str:
 
 
 def split_lines(text: str) -> list[str]:
-    lines = _LINE_BREAK.split(text)
+    """Lines as Git counts them: split on ``\\n`` only (a trailing ``\\r``
+    stays part of its line), with no empty line after a final newline."""
+    lines = text.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
     return lines
@@ -187,10 +193,17 @@ _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 def chunk_python(text: str) -> list[Chunk] | None:
     """AST chunks for Python source, or ``None`` if it does not parse."""
+    if _BARE_CR.search(text):
+        # Python's parser treats a bare CR as a line break and Git does not,
+        # so the AST's line numbers would not be Git's: use windows.
+        return None
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            tree = ast.parse(text)
+            # A leading byte-order mark stays in the indexed text (it is part
+            # of Git's line 1) but not in the parser input, which would reject
+            # it. It adds no line, so the AST's line numbers are unaffected.
+            tree = ast.parse(text[1:] if text.startswith("\ufeff") else text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
 

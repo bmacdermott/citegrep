@@ -25,6 +25,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -501,6 +503,107 @@ class RepositoryBoundaryTest(unittest.TestCase):
         # Even the repository's own commits are refused while it borrows.
         ok, payload = self.read(self.public, self.public_commit, "README.md")
         self.assertEqual(payload["error"], "unsafe_repo")
+
+    def plant_alternates(self, content: str) -> None:
+        alternates = os.path.join(self.public, ".git", "objects", "info", "alternates")
+        os.makedirs(os.path.dirname(alternates), exist_ok=True)
+        with open(alternates, "w") as fh:
+            fh.write(content)
+
+    def test_padded_alternates_cannot_hide_the_borrowed_store(self):
+        """0.2.3 read only the first 4,096 bytes; blank lines before the
+        path hid it while Git still followed it."""
+        target = os.path.join(self.private, ".git", "objects")
+        for padding in ("\n" * 5000, " " * 5000 + "\n", "# comment\n" * 600):
+            with self.subTest(padding=repr(padding[:12])):
+                self.plant_alternates(padding + target + "\n")
+                ok, payload = self.read(self.public, self.private_commit, "secret_plan.txt")
+                self.assertFalse(ok)
+                self.assertEqual(payload["error"], "unsafe_repo")
+                self.assertNotIn("private roadmap", json.dumps(payload))
+
+    def test_any_nonempty_alternates_file_is_refused(self):
+        self.plant_alternates("\n")
+        ok, payload = self.read(self.public, self.public_commit, "README.md")
+        self.assertEqual(payload["error"], "unsafe_repo")
+        self.plant_alternates("")
+        ok, payload = self.read(self.public, self.public_commit, "README.md")
+        self.assertTrue(ok, payload)
+
+    def test_alternates_is_checked_before_any_git_command(self):
+        """Git itself opens objects/info/alternates (Git 2.56 does so during
+        rev-parse), so the check must come before any Git process. A named
+        pipe there would otherwise block until the Git timeout."""
+        alternates = os.path.join(self.public, ".git", "objects", "info", "alternates")
+        os.makedirs(os.path.dirname(alternates), exist_ok=True)
+        os.mkfifo(alternates)
+        with mock.patch.object(SpanReader, "_git", side_effect=AssertionError("git ran before the check")):
+            started = time.monotonic()
+            ok, payload = self.read(self.public, self.public_commit, "README.md")
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(payload["error"], "unsafe_repo")
+
+    def test_alternates_symlinks_are_refused(self):
+        alternates = os.path.join(self.public, ".git", "objects", "info", "alternates")
+        os.makedirs(os.path.dirname(alternates), exist_ok=True)
+        empty = os.path.join(self.tmp, "empty")
+        open(empty, "w").close()
+        for target in (empty, os.path.join(self.tmp, "missing")):
+            with self.subTest(target=os.path.basename(target)):
+                if os.path.lexists(alternates):
+                    os.unlink(alternates)
+                os.symlink(target, alternates)
+                ok, payload = self.read(self.public, self.public_commit, "README.md")
+                self.assertEqual(payload["error"], "unsafe_repo")
+
+    def test_linked_worktree(self):
+        worktree = os.path.join(self.tmp, "linked")
+        git(self.public, "worktree", "add", "-q", "--detach", worktree, self.public_commit)
+        ok, payload = self.read(worktree, self.public_commit, "README.md")
+        self.assertTrue(ok, payload)
+        # The linked worktree shares the main repository's object store, so
+        # an alternates file there applies to it too.
+        self.plant_alternates(os.path.join(self.private, ".git", "objects") + "\n")
+        ok, payload = self.read(worktree, self.private_commit, "secret_plan.txt")
+        self.assertEqual(payload["error"], "unsafe_repo")
+        self.assertNotIn("private roadmap", json.dumps(payload))
+
+    def test_separate_git_dir_names_are_taken_literally(self):
+        """Git strips only the line ending from a gitdir: file, so a git
+        directory whose name ends in a space is valid (round 2, R2-1)."""
+        for i, name in enumerate(("metadata ", "meta data", " metadata", "metadata\t")):
+            with self.subTest(name=repr(name)):
+                work = os.path.join(self.tmp, "work-%d" % i)
+                git_dir = os.path.join(self.tmp, "gitdirs-%d" % i, name)
+                os.makedirs(work)
+                os.makedirs(os.path.dirname(git_dir))
+                git(work, "init", "-q", "--separate-git-dir=" + git_dir)
+                write(work, "file", "ok\n")
+                git(work, "add", "file")
+                git(work, "commit", "-qm", "separate")
+                commit = git(work, "rev-parse", "HEAD")
+                ok, payload = run_span(SpanReader({"w": work}), {
+                    "repo": "w", "commit": commit, "path": "file", "start_line": 1, "end_line": 1})
+                self.assertTrue(ok, payload)
+                # The same layout with alternates is still refused before Git runs.
+                with open(os.path.join(git_dir, "objects", "info", "alternates"), "w") as fh:
+                    fh.write(os.path.join(self.private, ".git", "objects") + "\n")
+                with mock.patch.object(SpanReader, "_git", side_effect=AssertionError("git ran first")):
+                    ok, payload = run_span(SpanReader({"w": work}), {
+                        "repo": "w", "commit": self.private_commit, "path": "secret_plan.txt",
+                        "start_line": 1, "end_line": 1})
+                self.assertEqual(payload["error"], "unsafe_repo")
+
+    def test_empty_ancestor_git_directory_is_not_a_repository(self):
+        """An empty .git directory above a plain directory is not evidence of
+        a repository: the path is still not a repository (R2-2)."""
+        outer = os.path.join(self.tmp, "outer")
+        plain = os.path.join(outer, "plain")
+        os.makedirs(os.path.join(outer, ".git"))
+        os.makedirs(plain)
+        ok, payload = run_span(SpanReader({"p": plain}), {
+            "repo": "p", "commit": "a" * 40, "path": "file", "start_line": 1, "end_line": 1})
+        self.assertEqual(payload["error"], "git_error")
 
     def test_subdirectory_does_not_open_the_enclosing_repository(self):
         ok, payload = self.read(os.path.join(self.public, "docs"), self.public_commit, "README.md")

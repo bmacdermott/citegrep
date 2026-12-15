@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import html
 import os
+import re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -296,6 +297,9 @@ def query_flow(header: str) -> str:
     b.append(text(28, ay, "Anatomy of a result header", size=14, weight=600))
     hy = ay + 34
     b.append(box(28, hy - 24, 844, 38, "panel ln", 8))
+    # Headers carry the full commit ID; shorten it here (and say so) so the
+    # line fits without squeezing. terminal.svg shows the real output.
+    header = re.sub(r"@([0-9a-f]{12})[0-9a-f]{20,}([0-9a-f]{4})", r"@\1…\2", header)
     hw = 812
     b.append(f'<text class="a mono" x="44" y="{hy}" font-size="13" font-weight="600" '
              f'textLength="{hw}" lengthAdjust="spacingAndGlyphs">{esc(header)}</text>')
@@ -315,7 +319,7 @@ def query_flow(header: str) -> str:
     loc, kind, rev, match = parts
     b += span(loc, "repo : path : line range", 0)
     b += span(kind, "chunk kind + symbol", 0)
-    b += span(rev, "branch @ commit", 0)
+    b += span(rev, "branch @ full commit ID (shortened here)", 0)
     b += span(match, "tier", 0)
     return svg(W, H, "How a citegrep query is answered",
                "A query goes through four tiers: symbol names, BM25 full text with fallbacks, "
@@ -403,14 +407,14 @@ def terminal(command: str, output: str) -> str:
 BENCH = [
     ("Used to tune ranking", [
         ("httpx", "Python", 11, 8, 12),
-        ("cobra", "Go", 10, 7, 12),
-        ("express", "JavaScript", 9, 7, 12),
-        ("disko", "Nix", 8, 4, 11),
+        ("cobra", "Go", 7, 7, 12),
+        ("express", "JavaScript", 8, 7, 12),
+        ("disko", "Nix", 5, 4, 11),
     ]),
     ("Held out: queries written after tuning", [
-        ("bubbletea", "Go", 11, 7, 12),
-        ("ky", "TypeScript", 7, 6, 10),
-        ("neofetch", "shell", 9, 7, 10),
+        ("bubbletea", "Go", 9, 7, 12),
+        ("ky", "TypeScript", 6, 6, 10),
+        ("neofetch", "shell", 8, 7, 10),
     ]),
 ]
 
@@ -420,9 +424,9 @@ def benchmark() -> str:
     x0, x1 = 200, 812
     bar_h, gap, row_h = 12, 2, 46
     n_rows = sum(len(g) for _, g in BENCH)
-    H = 150 + n_rows * row_h + len(BENCH) * 34 + 86
+    H = 150 + n_rows * row_h + len(BENCH) * 34 + 104
     b: list[str] = []
-    b.append(text(28, 42, "Right definition in the top 5 results", size=20, weight=700))
+    b.append(text(28, 42, "Right definition line shown in the top 5 results", size=20, weight=700))
     b.append(text(28, 66, "79 queries across 7 public repositories, citegrep vs. a single rg search",
                   "m", 13.5))
     # legend (two series: legend + direct value labels)
@@ -460,15 +464,17 @@ def benchmark() -> str:
     notes = [
         "rg got the definition pattern for exact names (class X, func (c *T) M) and one keyword for "
         "concept queries.",
-        "Totals: citegrep 38/47 vs rg 26/47 on the tuning set; 27/32 vs 20/32 held out. "
+        "Counted only when a snippet shows the line (citegrep 0.2.4). Totals: citegrep 31/47 vs rg 26/47 "
+        "tuning set; 23/32 vs 20/32 held out.",
+        "Counting any returned chunk that contains the line, as published before 0.2.4: 38/47 and 27/32. "
         "Method: README, Benchmark.",
     ]
     for j, ln in enumerate(notes):
         b.append(text(28, fy + 18 * j, ln, "m", 12))
-    return svg(W, H, "citegrep vs rg: right definition in the top 5",
-               "Top-5 hit counts per repository. Tuned: httpx 11/12 vs 8/12, cobra 10/12 vs 7/12, "
-               "express 9/12 vs 7/12, disko 8/11 vs 4/11. Held out: bubbletea 11/12 vs 7/12, "
-               "ky 7/10 vs 6/10, neofetch 9/10 vs 7/10.", b)
+    return svg(W, H, "citegrep vs rg: right definition line shown in the top 5",
+               "Top-5 hits where the snippet shows the definition line, per repository. Tuned: httpx "
+               "11/12 vs 8/12, cobra 7/12 vs 7/12, express 8/12 vs 7/12, disko 5/11 vs 4/11. Held out: "
+               "bubbletea 9/12 vs 7/12, ky 6/10 vs 6/10, neofetch 8/10 vs 7/10.", b)
 
 
 def main() -> None:
