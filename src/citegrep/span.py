@@ -48,7 +48,7 @@ from citegrep.filter import (
     find_secret,
     is_denied_name,
 )
-from citegrep.search import numbered_line
+from citegrep.search import header_safe, numbered_line
 
 SPAN_MAX_LINES = 1000
 SPAN_MAX_BYTES = 256 * 1024
@@ -555,9 +555,9 @@ def run_span(reader: SpanReader | None, raw_args: Any) -> tuple[bool, dict]:
 
 def span_header(payload: Mapping[str, Any]) -> str:
     return "== %s@%s:%s:%d-%d | blob %s | %d line(s)%s | complete ==" % (
-        payload["repo"],
+        header_safe(payload["repo"]),
         payload["commit"],
-        payload["path"],
+        header_safe(payload["path"]),
         payload["start_line"],
         payload["end_line"],
         payload["blob"],

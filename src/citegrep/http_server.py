@@ -169,8 +169,9 @@ def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
     Documents ``POST /repo_search`` and ``GET /`` only; ``GET /repo_search``
     is served but left out so tool-server clients register one search tool."""
     budget_note = (
-        "Snippets default to %d tokens (max %d per result); the response is capped "
-        "at %d tokens. Tokens are estimated as %s (%d characters per token)."
+        "Snippets default to %d tokens (max %d per result); the results (citation header "
+        "plus snippet each) of one search stop at %d tokens, not counting the rest of "
+        "the response. Tokens are estimated as %s (%d characters per token)."
         % (SNIPPET_TOKENS_DEFAULT, SNIPPET_TOKENS_MAX, RESPONSE_TOKENS_BUDGET, ESTIMATOR, CHARS_PER_TOKEN)
     )
     search_props = {
@@ -324,6 +325,7 @@ def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
                                     "type": "object",
                                     "required": ["query"],
                                     "properties": search_props,
+                                    "additionalProperties": False,
                                 }
                             }
                         },

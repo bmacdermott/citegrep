@@ -270,8 +270,9 @@ stayed flat at about 4 ms. Fixed in 0.2.2.)
 - **You want ranked, token-capped code search for LLMs without an embedding stack.**
   You get BM25 relevance ranking, Python AST symbols plus Go/JS/TS/Nix/shell
   definition names, trigram substring
-  fallback, line numbers, and a hard 2,400-token response cap using only Python
-  and SQLite—no vector database, no GPU, no embedding API keys.
+  fallback, line numbers, and a 2,400-token budget for the results of each
+  search (estimated, see design choice 3) using only Python and SQLite—no
+  vector database, no GPU, no embedding API keys.
 - **You need to search across multiple repositories with commit provenance.**
   Every match carries (repo, path, branch, commit SHA, line range), making it
   straightforward for an agent or reviewer to verify which revision a snippet
@@ -408,8 +409,9 @@ the file that defines something outranks the files that mention it most.
   exist. Neither flag means the results are complete; see
   [When to use citegrep](#when-to-use-citegrep--and-when-not-to).
 - Unknown search parameters are refused (a misspelled `reop` would otherwise
-  silently search every repository); the HTTP `GET` convenience route ignores
-  query-string keys it does not know.
+  silently search every repository), over MCP, the CLI and JSON request
+  bodies; URL query-string keys that are not search parameters are ignored
+  on `GET` and `POST /repo_search`.
 
 Each snippet line, separated by `\n` (and only `\n`), is exactly one of two
 forms:
@@ -425,10 +427,13 @@ forms:
 Lines are counted and shown exactly as Git has them: a line ends at `\n` only,
 and its text is the file's bytes as UTF-8, including a `\r` before the `\n`, a
 bare `\r` and a leading byte-order mark. Line *n* of a snippet is line *n* of
-`git show <commit>:<path>`. The one exception is a file that is not valid
-UTF-8: its undecodable bytes are shown as U+FFFD, and the result is marked
-`lossy: true` (and `lossy` in the text header). Exact source spans refuse such
-files rather than show them inexactly.
+`git show <commit>:<path>`. The one exception is bytes that are not valid
+UTF-8 (and stray NULs): they are shown as U+FFFD. A result whose shown text
+contains U+FFFD is marked `lossy: true` (and `lossy` in the text header); the
+flag is conservative, so a file that really contains U+FFFD is marked too.
+Exact source spans refuse a requested range containing a line that is not
+valid UTF-8 (`not_utf8`) rather than show it inexactly; other ranges of the
+same file are served.
 
 The marker cannot be mistaken for source: a source line whose text is `…`
 appears as `   12| …`, never as a bare `…`. Each result in the JSON also gives

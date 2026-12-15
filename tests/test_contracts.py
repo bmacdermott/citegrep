@@ -54,6 +54,8 @@ class UnknownParameterTest(TempIndexCase):
         self.assertFalse(search_input_schema()["additionalProperties"])
         body = build_openapi()["paths"]["/repo_search"]["post"]["requestBody"]["content"]["application/json"]
         self.assertEqual(set(body["schema"]["properties"]), set(SEARCH_PARAMETERS))
+        # Closed like the MCP schema, since the server refuses unknown keys.
+        self.assertIs(body["schema"].get("additionalProperties"), False)
 
 
 class HttpUnknownParameterTest(HttpServerCase):
@@ -127,3 +129,28 @@ class StdioLineCapTest(TempIndexCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TextOutputEscapingTest(unittest.TestCase):
+    """Every text output keeps metadata on one line (Pass B, B06), and the
+    lossy note says only what is known (B04)."""
+
+    BAD = "one\ntwo\r\x85  three"
+
+    def test_no_match_line_escapes_filters(self):
+        payload = {"query": "absent", "results": [],
+                   "filters": {"repo": self.BAD, "extension": self.BAD, "path_glob": self.BAD}}
+        self.assertEqual(len(format_results(payload).splitlines()), 1)
+
+    def test_span_header_escapes_metadata(self):
+        from citegrep.span import span_header
+        header = span_header({"repo": self.BAD, "commit": "a" * 40, "path": self.BAD, "start_line": 1,
+                              "end_line": 1, "blob": "b" * 40, "total_lines": 1, "final_newline": True})
+        self.assertEqual(len(header.splitlines()), 1)
+
+    def test_lossy_note_does_not_claim_invalid_bytes(self):
+        from citegrep.search import citation_header
+        header = citation_header({"repo": "r", "path": "p", "start_line": 1, "end_line": 1, "kind": "window",
+                                  "symbol": "", "branch": "main", "commit": "c" * 40, "match": "content",
+                                  "lossy": True})
+        self.assertIn("may stand for", header)

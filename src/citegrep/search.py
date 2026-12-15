@@ -608,7 +608,7 @@ def numbered_snippet(
 _HEADER_UNSAFE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
 
 
-def _header_safe(value: str) -> str:
+def header_safe(value: str) -> str:
     """Metadata as shown in a text header: control and line-separator
     characters escaped (\\n, \\x1b, ...), so a file or symbol name cannot
     start a new header or a fake numbered line. JSON keeps the raw value."""
@@ -621,17 +621,17 @@ def citation_header(hit: Mapping[str, Any]) -> str:
     source_span."""
     what = hit["kind"] + (" " + hit["symbol"] if hit.get("symbol") else "")
     header = "== %s:%s:%d-%d | %s | %s@%s | %s" % (
-        _header_safe(hit["repo"]),
-        _header_safe(hit["path"]),
+        header_safe(hit["repo"]),
+        header_safe(hit["path"]),
         hit["start_line"],
         hit["end_line"],
-        _header_safe(what),
-        _header_safe(hit["branch"]),
+        header_safe(what),
+        header_safe(hit["branch"]),
         hit["commit"],
         hit["match"],
     )
     if hit.get("lossy"):
-        header += " | lossy: U+FFFD shown for bytes that are not valid UTF-8"
+        header += " | lossy: contains U+FFFD, which may stand for bytes that are not valid UTF-8"
     return header + " =="
 
 
@@ -865,9 +865,9 @@ def format_results(payload: Mapping[str, Any]) -> str:
     if not results:
         return "repo_search %s: no matches (repo=%s, extension=%s, path_glob=%s)" % (
             json.dumps(payload.get("query"), ensure_ascii=False),
-            filters.get("repo") or "-",
-            filters.get("extension") or "-",
-            filters.get("path_glob") or "-",
+            header_safe(filters.get("repo") or "-"),
+            header_safe(filters.get("extension") or "-"),
+            header_safe(filters.get("path_glob") or "-"),
         )
     budget = payload.get("budget") or {}
     lines = [
