@@ -47,6 +47,7 @@ from citegrep.search import (
     MAX_QUERY_LEN,
     RESPONSE_TOKENS_BUDGET,
     SNIPPET_TOKENS_DEFAULT,
+    SEARCH_PARAMETERS,
     SNIPPET_TOKENS_MAX,
     SearchError,
     describe_repos,
@@ -247,7 +248,7 @@ def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
         "type": "object",
         "required": [
             "query", "limit", "max_snippet_tokens", "filters", "index",
-            "total", "truncated", "budget", "results",
+            "total", "truncated", "limit_reached", "budget", "results",
         ],
         "properties": {
             "query": {"type": "string"},
@@ -269,7 +270,14 @@ def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
                 },
             },
             "total": {"type": "integer"},
-            "truncated": {"type": "boolean"},
+            "truncated": {
+                "type": "boolean",
+                "description": "The token budget ran out before the result limit.",
+            },
+            "limit_reached": {
+                "type": "boolean",
+                "description": "As many results as limit allows were returned; more matches may exist.",
+            },
             "budget": {
                 "type": "object",
                 "properties": {
@@ -550,7 +558,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, build_openapi("http://%s" % host if host else None, note))
         elif route == "/repo_search":
             query = urllib.parse.urlsplit(self.path).query
-            params = {k: v[0] for k, v in urllib.parse.parse_qs(query, keep_blank_values=True).items()}
+            # GET is a convenience for curl and browsers: keys other than search
+            # parameters (a cache-buster, say) are ignored rather than refused.
+            params = {k: v[0] for k, v in urllib.parse.parse_qs(query, keep_blank_values=True).items()
+                      if k in SEARCH_PARAMETERS}
             code, payload = self._search(params)
             self._send_json(code, payload)
         elif route == "/mcp":
@@ -620,7 +631,8 @@ class Handler(BaseHTTPRequestHandler):
         # the body wins.
         query = urllib.parse.urlsplit(self.path).query
         for key, values in urllib.parse.parse_qs(query, keep_blank_values=True).items():
-            params.setdefault(key, values[0])
+            if key in SEARCH_PARAMETERS:
+                params.setdefault(key, values[0])
         code, payload = self._search(params)
         self._send_json(code, payload)
 

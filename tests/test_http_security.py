@@ -99,7 +99,8 @@ class BodySizeTest(HttpServerCase):
                 self.assertLess(time.monotonic() - started, 5)
 
     def test_s23_exactly_64k_is_accepted(self):
-        body = json.dumps({"query": "deploy", "pad": "x" * (65536 - 40)})
+        # Padded with JSON whitespace: unknown keys are refused since 0.2.4.
+        body = json.dumps({"query": "deploy"})
         body = body + " " * (65536 - len(body))
         self.assertEqual(len(body), 65536)
         status, _, _ = self.request("POST", "/repo_search", body, headers={"Content-Type": "application/json"})

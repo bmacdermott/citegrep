@@ -365,6 +365,13 @@ the file that defines something outranks the files that mention it most.
   result's citation header and snippet (the text output's summary line and the
   JSON or MCP envelope come on top): once the next result would go over,
   citegrep stops and sets `truncated: true`.
+- When as many results come back as `limit` allows, the response sets
+  `limit_reached: true` (and says so in the text output): more matches may
+  exist. Neither flag means the results are complete; see
+  [When to use citegrep](#when-to-use-citegrep--and-when-not-to).
+- Unknown search parameters are refused (a misspelled `reop` would otherwise
+  silently search every repository); the HTTP `GET` convenience route ignores
+  query-string keys it does not know.
 
 Each snippet line, separated by `\n` (and only `\n`), is exactly one of two
 forms:
