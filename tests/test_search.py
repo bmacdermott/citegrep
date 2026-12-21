@@ -173,7 +173,9 @@ class FilterCompositionTest(FixtureIndexCase):
             self.assertTrue(h["path"].startswith("modules/") and h["path"].endswith(".py"))
 
     def test_s17_negative(self):
-        self.assertEqual(results(self.db, query="deploy", repo="nope/nowhere"), [])
+        code, payload = run_search(self.db, {"query": "deploy", "repo": "nope/nowhere"})
+        self.assertEqual(code, 400)
+        self.assertTrue(payload["error"].startswith("repository_not_indexed:"))
         self.assertEqual(results(self.db, query="deploy", extension="rs"), [])
         self.assertEqual(results(self.db, query="deploy", path_glob="*.java"), [])
         self.assertEqual(results(self.db, query="deploy", repo="other-repo", extension="sh"), [])

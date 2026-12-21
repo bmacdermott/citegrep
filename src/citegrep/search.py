@@ -76,6 +76,10 @@ class ValidationError(SearchError):
     """A request parameter is missing or out of range."""
 
 
+class RepositoryNotIndexedError(SearchError):
+    """A requested repository is outside this snapshot."""
+
+
 class InvalidQueryError(SearchError):
     """The query cannot be turned into any valid FTS5 expression."""
 
@@ -616,7 +620,7 @@ def header_safe(value: str) -> str:
 
 
 def citation_header(hit: Mapping[str, Any]) -> str:
-    """``== repo:path:start-end | kind symbol | branch@commit | match ==``,
+    """Chunk coordinates and, for search results, the displayed range,
     with the full commit ID, so a text citation can be passed straight to
     source_span."""
     what = hit["kind"] + (" " + hit["symbol"] if hit.get("symbol") else "")
@@ -630,6 +634,11 @@ def citation_header(hit: Mapping[str, Any]) -> str:
         hit["commit"],
         hit["match"],
     )
+    if "shown" in hit:
+        shown = hit["shown"]
+        header += " | shown " + ("%d-%d" % tuple(shown) if shown else "none")
+        if hit["snippet_truncated"]:
+            header += " (partial)"
     if hit.get("lossy"):
         header += " | lossy: contains U+FFFD, which may stand for bytes that are not valid UTF-8"
     return header + " =="
@@ -650,6 +659,16 @@ def search(conn: sqlite3.Connection, params: SearchParams, observation: dict | N
         observation["repos"] = meta.get("repos")
         observation["index_built_at"] = meta.get("built_at")
         strategies = observation["search_strategies"]
+    # Check the same snapshot as the search, including repos with zero chunks.
+    if params.repo:
+        repos = meta.get("repos")
+        if not isinstance(repos, list) or any(
+            not isinstance(repo, dict) or not isinstance(repo.get("name"), str) or not repo["name"]
+            for repo in repos
+        ):
+            raise IndexUnavailableError("repository metadata unavailable")
+        if not any(r["name"] == params.repo for r in repos):
+            raise RepositoryNotIndexedError("repository_not_indexed: requested repository unavailable in this index")
     term = _meta_term(params.query)
     single_token = bool(term) and not re.search(r"\s", term)
 
@@ -694,7 +713,8 @@ def search(conn: sqlite3.Connection, params: SearchParams, observation: dict | N
             hit.get("focus_line"),
         )
         lossy = "\ufffd" in snip.text
-        cost = estimate_tokens(citation_header(dict(hit, lossy=lossy)) + "\n" + snip.text + "\n")
+        evidence = dict(hit, lossy=lossy, shown=snip.shown, snippet_truncated=snip.truncated)
+        cost = estimate_tokens(citation_header(evidence) + "\n" + snip.text + "\n")
         if response_tokens + cost > RESPONSE_TOKENS_BUDGET:
             truncated = True
             break
@@ -863,7 +883,10 @@ def format_results(payload: Mapping[str, Any]) -> str:
     results = payload.get("results") or []
     filters = payload.get("filters") or {}
     if not results:
-        return "repo_search %s: no matches (repo=%s, extension=%s, path_glob=%s)" % (
+        if payload.get("truncated"):
+            return "repo_search: response budget reached before any result could be displayed"
+        return ("repo_search %s: no matches in indexed evidence (repo=%s, extension=%s, path_glob=%s)"
+                " — absence from source is unverified") % (
             json.dumps(payload.get("query"), ensure_ascii=False),
             header_safe(filters.get("repo") or "-"),
             header_safe(filters.get("extension") or "-"),

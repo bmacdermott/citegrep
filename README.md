@@ -32,6 +32,14 @@ with the trigram tokenizer, SQLite 3.34 or newer). The server is read-only.
 It is not a replacement for `rg`. [When to use it, and when not
 to](#when-to-use-citegrep--and-when-not-to) is measured, not assumed.
 
+## Mission
+
+Citegrep helps agents and reviewers check technical claims against bounded,
+attributable source evidence. Git results identify the indexed commit and
+source lines. Use native search for exploration and exact Git reads to
+verify citations. The [evidence pilot](benchmarks/evidence/README.md) tests
+whether this workflow improves independently verifiable conclusions.
+
 ## Install
 
 Not yet on PyPI. Install straight from GitHub:
@@ -560,10 +568,10 @@ stderr. Details per revision: [docs/mcp.md](docs/mcp.md).
 
 The search tool's description and the server instructions (and the OpenAPI
 `repo_search` description) name the indexed repositories, up to 20, so a
-client knows what it can search without calling `repo_status` first. These
-descriptions are sent to the model in every session, so if a repository's name
-is itself confidential, index it under another name with `--repo-name`, or
-pass `--hide-repo-list` to `serve`.
+client knows what it can search without calling `repo_status` first. Set `--hide-repo-list` to omit this list from discovery descriptions.
+Status and search can still reveal repository names, including by testing
+guessed filters. For confidential names or content, limit access to the
+server and index and enroll only repositories approved for that audience.
 
 ## Local retrieval metrics
 
