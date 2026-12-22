@@ -12,5 +12,9 @@ results, schema 6 databases and tool inputs are unchanged.
   separators that result headers escape.
 - `docs/images/build.py` reads the 0.2.5 header, including its
   `shown` segment. The README images were rebuilt from real 0.2.5 output.
+- The `max_snippet_tokens` description now tells models to raise it, or
+  search for text from the missing lines, when a header says `(partial)`.
+  In a real Open WebUI audit, a model stopped at partial config blocks
+  without trying either.
 - Two test classes that sat after `unittest.main()` now run when their
   files are run directly. CI already ran them.

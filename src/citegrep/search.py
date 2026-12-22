@@ -50,6 +50,8 @@ MAX_QUERY_LEN = 512
 MAX_FILTER_LEN = 512
 SNIPPET_TOKENS_DEFAULT = 150
 SNIPPET_TOKENS_MAX = 500
+SNIPPET_HINT = ("Raise it when a result header says (partial) and the lines you need "
+                "were cut off, or search for text from those lines.")
 RESPONSE_TOKENS_BUDGET = 2400
 PATH_MATCH_LIMIT = 20
 # Tests, examples, docs, benchmarks and changelogs (``chunks.aux``) keep this

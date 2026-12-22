@@ -58,6 +58,18 @@ class UnknownParameterTest(TempIndexCase):
         self.assertIs(body["schema"].get("additionalProperties"), False)
 
 
+class PartialSnippetHintTest(unittest.TestCase):
+    """Both transports tell the model how to widen a (partial) result."""
+
+    def test_hint_in_both_schemas(self):
+        from citegrep.mcp import tool_definitions
+        from citegrep.search import SNIPPET_HINT
+        mcp_search = next(t for t in tool_definitions() if t["name"] == "repo_search")
+        self.assertIn(SNIPPET_HINT, mcp_search["inputSchema"]["properties"]["max_snippet_tokens"]["description"])
+        body = build_openapi()["paths"]["/repo_search"]["post"]["requestBody"]["content"]["application/json"]
+        self.assertIn(SNIPPET_HINT, body["schema"]["properties"]["max_snippet_tokens"]["description"])
+
+
 class HttpUnknownParameterTest(HttpServerCase):
     def test_json_body_rejects_unknown_keys(self):
         status, _, body = self.request("POST", "/repo_search", body=json.dumps({"query": "x", "reop": "a"}),
