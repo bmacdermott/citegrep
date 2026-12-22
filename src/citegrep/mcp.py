@@ -26,6 +26,7 @@ from citegrep.search import (
     MAX_QUERY_LEN,
     RESPONSE_TOKENS_BUDGET,
     SNIPPET_TOKENS_DEFAULT,
+    SNIPPET_HINT,
     SNIPPET_TOKENS_MAX,
     SearchError,
     describe_repos,
@@ -127,8 +128,8 @@ def search_input_schema() -> dict:
                 "minimum": 1,
                 "maximum": SNIPPET_TOKENS_MAX,
                 "default": SNIPPET_TOKENS_DEFAULT,
-                "description": "Per-result snippet budget in tokens (%s; 1-%d)."
-                % (ESTIMATOR, SNIPPET_TOKENS_MAX),
+                "description": "Per-result snippet budget in tokens (%s; 1-%d). %s"
+                % (ESTIMATOR, SNIPPET_TOKENS_MAX, SNIPPET_HINT),
             },
         },
         "required": ["query"],

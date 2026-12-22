@@ -48,6 +48,7 @@ from citegrep.search import (
     RESPONSE_TOKENS_BUDGET,
     SNIPPET_TOKENS_DEFAULT,
     SEARCH_PARAMETERS,
+    SNIPPET_HINT,
     SNIPPET_TOKENS_MAX,
     SearchError,
     describe_repos,
@@ -196,7 +197,8 @@ def build_openapi(server_url: str | None = None, repo_note: str = "") -> dict:
             "minimum": 1,
             "maximum": SNIPPET_TOKENS_MAX,
             "default": SNIPPET_TOKENS_DEFAULT,
-            "description": "Per-result snippet budget in tokens (%s)." % ESTIMATOR,
+            "description": "Per-result snippet budget in tokens (%s; 1-%d). %s"
+            % (ESTIMATOR, SNIPPET_TOKENS_MAX, SNIPPET_HINT),
         },
     }
     result_schema = {
