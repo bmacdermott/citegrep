@@ -64,6 +64,17 @@ class HttpUnknownParameterTest(HttpServerCase):
                                        headers={"Content-Type": "application/json"})
         self.assertEqual(status, 400)
 
+    def test_json_body_rejects_unknown_keys_with_null_values(self):
+        status, _, body = self.request("POST", "/repo_search", body=json.dumps({"query": "x", "reop": None}),
+                                       headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 400)
+        self.assertIn(b"reop", body)
+
+    def test_json_body_accepts_null_for_known_keys(self):
+        status, _, _ = self.request("POST", "/repo_search", body=json.dumps({"query": "deploy", "repo": None}),
+                                    headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+
     def test_query_string_ignores_unknown_keys(self):
         # GET is a convenience for curl; cache-busting keys must not break it.
         status, _, _ = self.request("GET", "/repo_search?query=deploy&_=12345")
@@ -128,10 +139,6 @@ class StdioLineCapTest(TempIndexCase):
         self.assertEqual(replies[1]["id"], 2)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TextOutputEscapingTest(unittest.TestCase):
     """Every text output keeps metadata on one line (Pass B, B06), and the
     lossy note says only what is known (B04)."""
@@ -155,3 +162,6 @@ class TextOutputEscapingTest(unittest.TestCase):
                                   "symbol": "", "branch": "main", "commit": "c" * 40, "match": "content",
                                   "lossy": True})
         self.assertIn("may stand for", header)
+
+if __name__ == "__main__":
+    unittest.main()

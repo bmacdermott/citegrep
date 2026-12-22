@@ -1216,5 +1216,41 @@ class TransportTest(FixtureIndexCase):
         self.assertNotIn("span", json.dumps(build_openapi()))
 
 
+
+class AdminFileReadTest(unittest.TestCase):
+    """The file opened is checked again, so swapping it after lstat (for a
+    FIFO or a longer file) cannot change what is read."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.small = os.path.join(self.dir, "small")
+        with open(self.small, "w") as fh:
+            fh.write("gitdir: x\n")
+
+    def read_with_lstat_of_small(self, path):
+        from unittest import mock
+        from citegrep import span
+        small = os.lstat(self.small)
+        real = os.lstat
+        with mock.patch.object(span.os, "lstat", lambda p: small if p == path else real(p)):
+            return span._read_admin_file(path)
+
+    def test_regular_file(self):
+        from citegrep import span
+        self.assertEqual(span._read_admin_file(self.small), "gitdir: x")
+
+    def test_swapped_for_fifo(self):
+        fifo = os.path.join(self.dir, "fifo")
+        os.mkfifo(fifo)
+        self.assertIsNone(self.read_with_lstat_of_small(fifo))
+
+    def test_swapped_for_longer_file(self):
+        from citegrep import span
+        big = os.path.join(self.dir, "big")
+        with open(big, "w") as fh:
+            fh.write("x" * (span._ADMIN_FILE_MAX + 10))
+        self.assertIsNone(self.read_with_lstat_of_small(big))
+
 if __name__ == "__main__":
     unittest.main()
