@@ -1,6 +1,6 @@
-repo_search "Command.AddCommand": 2 result(s), ~372 tokens (chars/3 estimate, budget 2400), index built 2026-12-15T06:27:15Z
+repo_search "Command.AddCommand": 2 result(s), ~391 tokens (chars/3 estimate, budget 2400), index built 2026-12-22T05:58:46Z
 
-== cobra:command.go:1281-1330 | window Command.AddCommand | v1.8.1@e94f6d0dd9a5e5738dca6bce03c4b1207ffbc0ec | symbol ==
+== cobra:command.go:1281-1330 | window Command.AddCommand | v1.8.1@e94f6d0dd9a5e5738dca6bce03c4b1207ffbc0ec | symbol | shown 1304-1315 (partial) ==
 …
  1304| 
  1305| // AddCommand adds one or more commands to this parent command.
@@ -16,7 +16,7 @@ repo_search "Command.AddCommand": 2 result(s), ~372 tokens (chars/3 estimate, bu
  1315| 			c.commandsMaxUseLen = usageLen
 …
 
-== cobra:command_test.go:241-290 | window | v1.8.1@e94f6d0dd9a5e5738dca6bce03c4b1207ffbc0ec | content ==
+== cobra:command_test.go:241-290 | window | v1.8.1@e94f6d0dd9a5e5738dca6bce03c4b1207ffbc0ec | content | shown 241-252 (partial) ==
   241| 
   242| 	rootCmd := &Command{Use: "root", Run: run, PreRun: run}
   243| 	childCmd := &Command{Use: "child", Run: run, PreRun: run}

@@ -38,6 +38,11 @@ class DescribeReposTest(unittest.TestCase):
         self.assertNotIn("\n", note)
         self.assertLess(len(note), 300)
 
+    def test_unicode_line_separators_are_removed(self):
+        note = describe_repos(["a\x85b\u2028c\u2029d"])
+        for ch in ("\x85", "\u2028", "\u2029"):
+            self.assertNotIn(ch, note)
+
     def test_unreadable_index(self):
         self.assertEqual(indexed_repo_names("/nonexistent/index.db"), [])
 

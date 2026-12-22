@@ -181,10 +181,6 @@ class GitOracleTest(unittest.TestCase):
         self.assertIn(self.commit, header)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class UpgradeTest(unittest.TestCase):
     """An index built before 0.2.4 counted lines differently (a bare CR was a
     line break), so it is refused, with a rebuild message, rather than
@@ -217,3 +213,6 @@ class UpgradeTest(unittest.TestCase):
         code, payload = run_search(db, {"query": "Probe"})
         self.assertEqual(code, 200)
         self.assertEqual(payload["results"][0]["end_line"], 2)
+
+if __name__ == "__main__":
+    unittest.main()

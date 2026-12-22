@@ -55,13 +55,15 @@
 <text class="m" x="640" y="350" font-size="12.5" font-weight="400" text-anchor="start">commit they came from</text>
 <text class="t" x="28" y="492" font-size="14" font-weight="600" text-anchor="start">Anatomy of a result header</text>
 <rect class="panel ln" x="28" y="502" width="844" height="38" rx="8" stroke-width="1"/>
-<text class="a mono" x="44" y="526" font-size="13" font-weight="600" textLength="812" lengthAdjust="spacingAndGlyphs">== cobra:command.go:1281-1330 | window Command.AddCommand | v1.8.1@e94f6d0dd9a5…c0ec | symbol ==</text>
-<path class="arrow" d="M69.4,542 v6 H289.3 v-6" stroke-width="1.2"/>
-<text class="m" x="179.33333333333334" y="566" font-size="12" font-weight="400" text-anchor="middle">repo : path : line range</text>
-<path class="arrow" d="M314.7,542 v6 H526.1 v-6" stroke-width="1.2"/>
-<text class="m" x="420.39583333333337" y="566" font-size="12" font-weight="400" text-anchor="middle">chunk kind + symbol</text>
-<path class="arrow" d="M551.5,542 v6 H754.5 v-6" stroke-width="1.2"/>
-<text class="m" x="653.0" y="566" font-size="12" font-weight="400" text-anchor="middle">branch @ full commit ID (shortened here)</text>
-<path class="arrow" d="M779.9,542 v6 H830.6 v-6" stroke-width="1.2"/>
-<text class="m" x="805.25" y="566" font-size="12" font-weight="400" text-anchor="middle">tier</text>
+<text class="a mono" x="44" y="526" font-size="13" font-weight="600" textLength="812" lengthAdjust="spacingAndGlyphs">== cobra:command.go:1281-1330 | window Command.AddCommand | v1.8.1@e94f6d0… | symbol | shown 1304-1315 (partial) ==</text>
+<path class="arrow" d="M65.2,542 v6 H248.8 v-6" stroke-width="1.2"/>
+<text class="m" x="156.97391304347826" y="566" font-size="12" font-weight="400" text-anchor="middle">repo : path : lines</text>
+<path class="arrow" d="M269.9,542 v6 H446.5 v-6" stroke-width="1.2"/>
+<text class="m" x="358.2086956521739" y="586" font-size="12" font-weight="400" text-anchor="middle">chunk kind + symbol</text>
+<path class="arrow" d="M467.7,542 v6 H573.6 v-6" stroke-width="1.2"/>
+<text class="m" x="520.608695652174" y="566" font-size="12" font-weight="400" text-anchor="middle">branch @ commit (full ID in output)</text>
+<path class="arrow" d="M594.7,542 v6 H637.1 v-6" stroke-width="1.2"/>
+<text class="m" x="615.9304347826087" y="586" font-size="12" font-weight="400" text-anchor="middle">tier</text>
+<path class="arrow" d="M658.3,542 v6 H834.8 v-6" stroke-width="1.2"/>
+<text class="m" x="746.5565217391304" y="566" font-size="12" font-weight="400" text-anchor="middle">lines shown</text>
 </svg>

@@ -237,7 +237,7 @@ def open_readonly(db_path: str) -> sqlite3.Connection:
 # index cannot bloat every client's context; repo_status lists them all.
 REPO_LIST_MAX = 20
 _REPO_NAME_MAX = 100
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")  # same set as header_safe
 
 
 def indexed_repo_names(db_path: str) -> list[str]:

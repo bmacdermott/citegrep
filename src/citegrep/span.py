@@ -244,9 +244,14 @@ def _read_admin_file(path: str) -> str | None:
             return None
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
+            # Check the file actually opened, in case it was swapped after lstat.
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
             data = os.read(fd, _ADMIN_FILE_MAX + 1)
         finally:
             os.close(fd)
+        if len(data) > _ADMIN_FILE_MAX:
+            return None
         return data.decode("utf-8").rstrip("\r\n")
     except (OSError, UnicodeDecodeError):
         return None

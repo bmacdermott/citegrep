@@ -629,7 +629,10 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(decoded, dict):
                 self._error(400, "request body must be a JSON object")
                 return
-            params.update({k: v for k, v in decoded.items() if v is not None})
+            # Drop nulls for accepted parameters only; an unknown key is
+            # refused even when its value is null, as over MCP.
+            params.update({k: v for k, v in decoded.items()
+                           if v is not None or k not in SEARCH_PARAMETERS})
         # Some clients send parameters in both the query string and the body;
         # the body wins.
         query = urllib.parse.urlsplit(self.path).query

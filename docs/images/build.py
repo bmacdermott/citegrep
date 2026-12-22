@@ -299,7 +299,7 @@ def query_flow(header: str) -> str:
     b.append(box(28, hy - 24, 844, 38, "panel ln", 8))
     # Headers carry the full commit ID; shorten it here (and say so) so the
     # line fits without squeezing. terminal.svg shows the real output.
-    header = re.sub(r"@([0-9a-f]{12})[0-9a-f]{20,}([0-9a-f]{4})", r"@\1…\2", header)
+    header = re.sub(r"@([0-9a-f]{7})[0-9a-f]{33,}", r"@\1…", header)
     hw = 812
     b.append(f'<text class="a mono" x="44" y="{hy}" font-size="13" font-weight="600" '
              f'textLength="{hw}" lengthAdjust="spacingAndGlyphs">{esc(header)}</text>')
@@ -309,18 +309,23 @@ def query_flow(header: str) -> str:
         i = header.index(sub)
         x1 = 44 + i * cw
         x2 = 44 + (i + len(sub)) * cw
-        by = hy + 16 + row * 0
+        by = hy + 16
+        # Labels alternate between two rows so neighbours never collide.
         return [
             f'<path class="arrow" d="M{x1:.1f},{by} v6 H{x2:.1f} v-6" stroke-width="1.2"/>',
-            text((x1 + x2) / 2, by + 24, label, "m", 12, anchor="middle"),
+            text((x1 + x2) / 2, by + 24 + row * 20, label, "m", 12, anchor="middle"),
         ]
 
+    # Four fixed segments, then optional ones such as "shown A-B (partial)".
     parts = header.strip("= ").split(" | ")
-    loc, kind, rev, match = parts
-    b += span(loc, "repo : path : line range", 0)
-    b += span(kind, "chunk kind + symbol", 0)
-    b += span(rev, "branch @ full commit ID (shortened here)", 0)
-    b += span(match, "tier", 0)
+    loc, kind, rev, match = parts[:4]
+    b += span(loc, "repo : path : lines", 0)
+    b += span(kind, "chunk kind + symbol", 1)
+    b += span(rev, "branch @ commit (full ID in output)", 0)
+    b += span(match, "tier", 1)
+    for extra in parts[4:]:
+        if extra.startswith("shown "):
+            b += span(extra, "lines shown", 0)
     return svg(W, H, "How a citegrep query is answered",
                "A query goes through four tiers: symbol names, BM25 full text with fallbacks, "
                "trigram substrings and file paths. Results are merged, cut to a 2,400-token "
